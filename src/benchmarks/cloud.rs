@@ -59,8 +59,8 @@ fn sky_colours(dusk: f32) -> [Vec3; 2] {
     [low, high]
 }
 
-fn draw(lit: &[Vec4], size: usize, angle: f32, dusk: f32) -> Vec<Vec3> {
-    let rotation = Mat3::from_rotation_y(angle);
+fn draw(lit: &[Vec4], size: usize, angle: f32, pitch: f32, dusk: f32) -> Vec<Vec3> {
+    let rotation = Mat3::from_rotation_y(angle) * Mat3::from_rotation_x(pitch);
     let mid = (SIDE - 1) as f32 * 0.5;
     let scale = SIDE as f32 * 1.18 / size as f32;
     let uv = |i: usize| (i as f32 + 0.5) / size as f32;
@@ -87,8 +87,8 @@ fn sample(data: &[Vec4], p: Vec3) -> Vec4 {
     slice(z).lerp(slice(z + 1), f.z)
 }
 
-fn dense(lit: &[Vec4], size: usize, angle: f32, dusk: f32) -> Vec<Vec3> {
-    let rotation = Mat3::from_rotation_y(angle);
+fn dense(lit: &[Vec4], size: usize, angle: f32, pitch: f32, dusk: f32) -> Vec<Vec3> {
+    let rotation = Mat3::from_rotation_y(angle) * Mat3::from_rotation_x(pitch);
     let mid = (SIDE - 1) as f32 * 0.5;
     let scale = SIDE as f32 * 1.18 / size as f32;
     (0..size * size)
@@ -99,7 +99,7 @@ fn dense(lit: &[Vec4], size: usize, angle: f32, dusk: f32) -> Vec<Vec3> {
             let low = Vec3::new(0.39, 0.69, 1.1).lerp(Vec3::new(1.3, 0.49, 0.18), dusk);
             let high = Vec3::new(0.022, 0.139, 0.45).lerp(Vec3::new(0.042, 0.039, 0.15), dusk);
             let sky = high.lerp(low, uv.y.powf(1.8));
-            if p.y < 0. || p.y > 2. * mid {
+            if p.min_element() < 0. || p.max_element() > 2. * mid {
                 return sky;
             }
             let ray = RaySegment {
@@ -138,27 +138,148 @@ fn sky_basis(solver: &Solver) -> [Vec<Vec3>; 3] {
 }
 
 #[cfg(feature = "gpu")]
+/// Solve three independent scalar responses together. Each channel has
+/// neutral albedo, so the transport orders never mix the two suns or sky.
+/// The packed format and the cost of sampling a voxel stay unchanged.
+fn dome_volume() -> (Vec<Vec4>, Vec<f32>) {
+    use crate::game::clouds::{KEY, RIM};
+    let cloud = rayloom::sky::Cloud::new(SIDE, rayloom::sky::CloudKind::Congestus, 0x51a7e);
+    // Erode the thin transition more than the dense core. Re-light this
+    // same field so the fine cavities participate in all scattering orders.
+    let density: Vec<_> = cloud.densities().par_iter().enumerate().map(|(i, &rho)| {
+        if rho == 0. { return 0.; }
+        let p = Vec3::new((i % SIDE) as f32, (i / SIDE % SIDE) as f32, (i / SIDE / SIDE) as f32);
+        let f = 0.65 * noise(p * 0.33) + 0.35 * noise(p.zxy() * 0.51 + Vec3::splat(3.7));
+        let erosion = (1. - rho / 0.32).clamp(0., 1.) * (f - 0.27).max(0.) * 0.24;
+        (rho - erosion).max(0.) * (1. + 0.8 * (0.5 - f))
+    }).collect();
+    let grid = Grid::new(SIDE, density.iter().copied());
+    let solver = Solver::new(&grid, 26, Vec3::splat(0.992), 8);
+    let key = KEY.normalize();
+    let rim = RIM.normalize();
+    let incoming = solver.incident(|d| Vec3::new(
+        0.95 + 0.85 * d.y,
+        7.8 * d.dot(key).max(0.).powi(8),
+        16. * d.dot(rim).max(0.).powi(8),
+    ));
+    (grid.rgba(&solver.solve(&incoming)), density)
+}
+
+// The storm occupies the upper half of its cube. Reserve row y=0 for
+// floor occlusion over a square twice the width of the volume. Its three
+// channels encode light lost towards the zenith, key and rim respectively.
+#[cfg(feature = "gpu")]
+fn storm_atlas(data: &[Vec4], density: &[f32]) -> Vec<[u16; 4]> {
+    use crate::game::clouds::{KEY, RIM};
+    let mut atlas = data.to_vec();
+    let n = SIDE as f32;
+    atlas.par_chunks_mut(SIDE * SIDE).enumerate().for_each(|(z, plane)| {
+        for (x, texel) in plane[..SIDE].iter_mut().enumerate() {
+            assert_eq!(*texel, Vec4::ZERO);
+            let floor = Vec3::new(x as f32 + 0.5, 0., z as f32 + 0.5) * 2.
+                + Vec3::new(-0.5, 0.5, -0.5) * n - Vec3::splat(0.5);
+            let loss = |dir: Vec3| {
+                let ray = RaySegment {
+                    origin: floor.to_array(), direction: dir.to_array(),
+                    start: 0., end: 0.5 * n / dir.y, step: 1.,
+                };
+                1. - rayloom::volume::transmittance_segment(ray, |r| {
+                    1. - (-rayloom::sky::trilinear(SIDE, density, r.position)).exp()
+                })
+            };
+            *texel = Vec4::new(loss(Vec3::Y), loss(KEY.normalize()), loss(RIM.normalize()), 0.);
+        }
+    });
+    crate::gpu::cloud::pack(&atlas)
+}
+
+#[cfg(feature = "gpu")]
 fn bake_dome(out: &Path) -> Result<(), Box<dyn Error>> {
-    // Keep the established filename for the left room, but bake its new
-    // tower-and-anvil cumulonimbus density.
+    // Storm cumulus asset for the left room.
+    let (data, density) = dome_volume();
+    crate::gpu::cloud::save_named(out, "storm-cumulus.cloud", &storm_atlas(&data, &density))?;
+    Ok(())
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+fn dome_volume_cpu_shots() {
+    // The new bake's own pictures, rendered by the CPU camera, for the owner
+    // to look at before walking around the arena. The arena composes the
+    // channels after integrating (clouds.wgsl's media); the mix is linear,
+    // so applying its colours per voxel here gives the same picture. The old
+    // analytic bake (commit dfbfd4f) renders as the control.
+    let (data, density) = dome_volume();
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/rayloom");
+    std::fs::create_dir_all(&out).unwrap();
+    let out = out.join(format!("storm-{}", std::process::id()));
+    std::fs::create_dir(&out).unwrap();
+    println!("storm previews {}", out.display());
+    assert!(data.iter().all(|v| v.is_finite() && v.min_element() >= 0. && v.w <= 1.));
+    let atlas = storm_atlas(&data, &density);
+    let centre = SIDE / 2 + SIDE * SIDE * (SIDE / 2);
+    assert!(half::f16::from_bits(atlas[centre][0]).to_f32() > 0.8);
+    assert_eq!(atlas[0], [0; 4]);
+    crate::gpu::cloud::save_named(&out, "storm-cumulus.cloud", &atlas).unwrap();
+    let occupied = data.iter().filter(|v| v.w > 0.).count();
+    println!("dome volume: {} occupied of {} samples", occupied, data.len());
     let cloud = rayloom::sky::Cloud::new(SIDE, rayloom::sky::CloudKind::Cumulonimbus, 0x51a7e);
     let sun = Vec3::new(-0.75, 0.9, -0.34).normalize();
-    let data: Vec<_> = cloud
+    let old: Vec<Vec4> = cloud
         .densities()
         .par_iter()
         .enumerate()
         .map(|(i, &density)| {
             let opacity = 1. - (-0.28 * density).exp();
-            let p = Vec3::new((i % SIDE) as f32, (i / SIDE % SIDE) as f32, (i / SIDE / SIDE) as f32)
-                / (SIDE - 1) as f32;
+            let p = Vec3::new((i % SIDE) as f32, (i / SIDE % SIDE) as f32, (i / SIDE / SIDE) as f32) / (SIDE - 1) as f32;
             let direction = (p - Vec3::splat(0.5)).normalize_or_zero();
             let diffuse = 0.41 + 0.38 * direction.y;
             let direct = 0.25 + 0.75 * direction.dot(sun).max(0.).powi(8);
             Vec4::new(opacity * diffuse, opacity * direct, opacity * 0.55, opacity)
         })
         .collect();
-    crate::gpu::cloud::save_named(out, "synthetic-dome.cloud", &crate::gpu::cloud::pack(&data))?;
-    Ok(())
+    for (name, yaw, pitch, dusk) in [
+        ("day", 0., 0., 0.05),
+        ("turned", -0.66, 0., 0.05),
+        ("shade", std::f32::consts::PI, 0., 0.05),
+        ("underside", 0.6, -1.15, 0.05),
+        ("dusk", 2.2, 0., 0.85),
+    ] {
+        let sky = Vec3::new(0.31, 0.52, 0.98).lerp(Vec3::new(0.38, 0.21, 0.58), dusk);
+        let key = Vec3::new(11., 12., 14.) * (1. - dusk);
+        let rim = Vec3::new(19., 8., 3.5) * dusk;
+        // The arena's compose gains for the storm instance, so these previews
+        // match what the game shows (clouds.wgsl's media).
+        let gain = crate::game::clouds::CLOUDS
+            .iter()
+            .find(|cloud| cloud.layer == 1.)
+            .expect("storm instance")
+            .gain;
+        use crate::game::clouds::{KEY, RIM, phase};
+        let direction = (Mat3::from_rotation_y(yaw) * Mat3::from_rotation_x(pitch)).z_axis;
+        let key = key * phase(direction.dot(KEY.normalize()));
+        let rim = rim * phase(direction.dot(RIM.normalize()));
+        let mix = |v: &Vec4| {
+            let c = sky * v.x * gain.x + key * v.y * gain.y + rim * v.z * gain.z;
+            Vec4::new(c.x, c.y, c.z, v.w)
+        };
+        let lit: Vec<Vec4> = data.iter().map(mix).collect();
+        let control: Vec<Vec4> = old.iter().map(mix).collect();
+        let shot = if pitch != 0. {
+            dense(&lit, 640, yaw, pitch, dusk)
+        } else {
+            draw(&lit, 640, yaw, pitch, dusk)
+        };
+        let reference = if pitch != 0. {
+            dense(&control, 640, yaw, pitch, dusk)
+        } else {
+            draw(&control, 640, yaw, pitch, dusk)
+        };
+        super::save(&out.join(format!("dome_{name}.png")), 640, shot.iter().copied()).unwrap();
+        super::save(&out.join(format!("dome_{name}_old.png")), 640, reference.iter().copied()).unwrap();
+        let rms = shot.iter().zip(&reference).map(|(a, b)| (a - b).length_squared() as f64).sum::<f64>() / shot.len() as f64;
+        println!("dome_{name}.png and _old.png written; linear RGB RMSE vs old {:.4}", rms.sqrt());
+    }
 }
 
 #[cfg(feature = "gpu")]
@@ -210,8 +331,8 @@ pub fn run(out: &Path, size: u32, gpu: bool) -> Result<(), Box<dyn Error>> {
             if (name == "sunset") != (dusk == 1.) {
                 continue;
             }
-            let shot = Shot::median(|| draw(&lit, size as usize, yaw, dusk));
-            let control = Shot::median(|| dense(&lit, size as usize, yaw, dusk));
+            let shot = Shot::median(|| draw(&lit, size as usize, yaw, 0., dusk));
+            let control = Shot::median(|| dense(&lit, size as usize, yaw, 0., dusk));
             assert!(control.pixels == shot.pixels, "{name} camera mismatch");
             println!(
                 "{name} median dense {:.3} ms, camera {:.3} ms, {:.2}x, identical linear RGB",
@@ -244,7 +365,7 @@ pub fn run(out: &Path, size: u32, gpu: bool) -> Result<(), Box<dyn Error>> {
             |dusk| (sky_colours(dusk), light_weights(dusk)),
             |yaw, dusk, pixels| {
                 let lit = grid.rgba(&response.relight(&light_weights(dusk)));
-                let control = draw(&lit, size as usize, yaw, dusk);
+                let control = draw(&lit, size as usize, yaw, 0., dusk);
                 let (rms, max) = error(&control, pixels);
                 worst = worst.max(rms);
                 peak = peak.max(max);
@@ -270,8 +391,49 @@ fn column_camera_matches_full_march_at_sparse_boundaries() {
         data[i] = Vec4::new(0.3, 0.25, 0.08, 0.5);
     }
     for yaw in [0., -0.66, std::f32::consts::FRAC_PI_2, 2.2] {
-        let masked = draw(&data, 79, yaw, 0.35);
-        let control = dense(&data, 79, yaw, 0.35);
+        let masked = draw(&data, 79, yaw, 0., 0.35);
+        let control = dense(&data, 79, yaw, 0., 0.35);
         assert!(masked == control, "yaw {yaw}");
+    }
+}
+
+#[test]
+fn cheap_bake_compared_with_the_full_solver_on_one_density() {
+    // One density lit two ways: the research solver's 26-direction
+    // multiple-scattering bake against the public single-scattering bake
+    // (rayloom::sky::bake). The channels name the same three sky patterns,
+    // but the rules differ (the solver integrates each pattern over all
+    // directions and bounces light inside the cloud; the cheap bake marches
+    // single shadow rays), so this reports the difference per channel
+    // rather than asserting equality. Run with --nocapture to see it.
+    use rayloom::sky::{Cloud as SkyCloud, CloudKind, SkyBasis, bake};
+    let side = 32;
+    let basis = SkyBasis::default();
+    for scale in [1., 0.28] {
+        let cloud = SkyCloud::new(side, CloudKind::Cumulus, 0x51a7e);
+        let densities: Vec<f32> = cloud.densities().iter().map(|d| d * scale).collect();
+        let grid = Grid::new(side, densities.iter().copied());
+        let solver = Solver::new(&grid, 26, Vec3::splat(0.992), 8);
+        let inputs: Vec<Vec<Vec3>> = (0..3)
+            .map(|k| solver.incident(|d| Vec3::splat(basis.evaluate(d.to_array())[k])))
+            .collect();
+        let full = grid.rgba(&solver.bake_basis(inputs).relight(&[Vec3::X, Vec3::Y, Vec3::Z]));
+        let cheap = bake(side, &densities, &basis, 1.);
+        let mut sum = [0f64; 4];
+        let mut peak = [0f32; 4];
+        let mut n = 0usize;
+        for (f, c) in full.iter().zip(&cheap) {
+            if f.w == 0. {
+                continue;
+            }
+            n += 1;
+            for k in 0..4 {
+                let diff = (f[k] - c[k]).abs();
+                sum[k] += f64::from(diff) * f64::from(diff);
+                peak[k] = peak[k].max(diff);
+            }
+        }
+        let rms = sum.map(|s| (s / n as f64).sqrt());
+        println!("scale {scale}: {n} occupied voxels, RMSE {rms:?}, peak {peak:?}");
     }
 }

@@ -1,6 +1,15 @@
 use super::*;
 
 #[test]
+fn storm_phase_preserves_mean_energy() {
+    let n = 4096;
+    let mean = (0..n).map(|i| clouds::phase((2. * i as f32 + 1.) / n as f32 - 1.)).sum::<f32>() / n as f32;
+    assert!((mean - 1.).abs() < 0.0001);
+    assert!(clouds::phase(1.) > clouds::phase(0.));
+    assert!(clouds::phase(0.) > clouds::phase(-1.));
+}
+
+#[test]
 fn arena_shader_is_valid_wgsl() {
     use wgpu::naga::{front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
     let source = format!("{}\n{}", include_str!("../gpu/screen.wgsl"), frame::shader());
@@ -191,8 +200,11 @@ fn side_portals_are_open_and_the_old_rear_gallery_door_is_sealed() {
     assert!(arena::can_interact(eye(7.5, 0.), eye(8.5, 0.)));
     assert!(!arena::can_interact(eye(17., 0.), eye(-17., 0.)));
     assert!(gallery::STATUES.iter().all(|statue| arena::room_index(statue.centre) == arena::GALLERY));
-    assert!(clouds::CLOUDS[3..5].iter().all(|cloud| arena::room_index(cloud.centre) == arena::GALLERY));
-    assert_eq!(clouds::CLOUDS[5].layer, 1.);
+    assert_eq!(clouds::CLOUDS.len(), 2, "bunny clouds live only in the court");
+    assert_eq!(arena::room_index(clouds::CLOUDS[0].centre), arena::COURT);
+    assert_eq!(clouds::CLOUDS[0].layer, 0.);
+    assert_eq!(arena::room_index(clouds::CLOUDS[1].centre), arena::DOME);
+    assert_eq!(clouds::CLOUDS[1].layer, 1.);
 }
 
 #[test]
@@ -348,16 +360,46 @@ fn offscreen(device: &wgpu::Device, queue: &wgpu::Queue, size: u32) -> (Court, w
 }
 
 fn paired_draws(control: &str) -> impl Fn(&Game, &str) {
+    paired_courts(|device, queue, format| Court::with_shader(device, queue, format, control))
+}
+
+#[test]
+#[ignore = "requires a GPU, measures the storm's incremental draw cost"]
+fn storm_cost() {
+    // An optional previous shader must use the same uniform layout.
+    let reference = std::env::var_os("RAYLOOM_FIXED_BAND_WGSL").map(|p| std::fs::read_to_string(p).unwrap());
+    let comparing_shaders = reference.is_some();
+    let compare = paired_courts(|device, queue, format| {
+        if let Some(source) = reference {
+            return Court::fixed_band_reference(device, queue, format, &source);
+        }
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/models/stanford-bunny.cloud");
+        Court::with_volume(device, queue, format, &std::fs::read(path).unwrap())
+    });
+    if comparing_shaders {
+        compare(&Game::default(), "court");
+    }
+    for (name, x) in [("door", -8.5), ("inside", -17.)] {
+        let mut game = Game::with_balls(DEFAULT);
+        game.player.eye = Vec3::new(x, 1.58, 0.);
+        game.player.turn(-std::f32::consts::FRAC_PI_2, -0.18);
+        compare(&game, name);
+    }
+}
+
+fn paired_courts(
+    control: impl FnOnce(&wgpu::Device, &wgpu::Queue, wgpu::TextureFormat) -> Court,
+) -> impl Fn(&Game, &str) {
     let timer = crate::gpu::Timer::new().unwrap();
     let (device, queue) = (&timer.device, &timer.queue);
     let size = 1536;
     let (on, target) = offscreen(device, queue, size);
-    let off = Court::with_shader(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb, control);
+    let off = control(device, queue, wgpu::TextureFormat::Rgba8UnormSrgb);
     let courts = [off, on];
     move |game, name| {
         let (device, queue) = (&timer.device, &timer.queue);
-        let mut samples = [[0.; 12]; 3];
-        for round in 0..16 {
+        let mut samples = [[0.; 48]; 3];
+        for round in 0..52 {
             let mut pair = [0.; 2];
             for j in 0..2 {
                 let i = (round + j) % 2;
@@ -375,7 +417,7 @@ fn paired_draws(control: &str) -> impl Fn(&Game, &str) {
         for (label, mut times) in ["off", "on", "paired delta"].iter().zip(samples) {
             println!("{name} {label} samples {times:.3?}");
             times.sort_by(f64::total_cmp);
-            println!("{name} {label} median {:.3} ms", (times[5] + times[6]) / 2.);
+            println!("{name} {label} median {:.3} ms, p95 {:.3} ms", (times[23] + times[24]) / 2., times[45]);
         }
     }
 }
@@ -585,4 +627,350 @@ fn opening_has_jade_and_multiple_clear_indices() {
     }
     assert!(indices.len() >= 3);
     assert!(balls.iter().any(|b| matches!(b.finish, Finish::Jade(_))));
+}
+
+/// Frame-to-frame stability probe: render the same view from eye positions a
+/// millimetre and a centimetre apart and count pixels that change. A stable
+/// renderer changes only at geometric edges; flicker shows as speckle.
+#[test]
+#[ignore = "requires a GPU, probes temporal stability of the cloud-room walls"]
+fn cloud_room_wall_flicker_probe() {
+    let timer = crate::gpu::Timer::new().unwrap();
+    let (device, queue) = (&timer.device, &timer.queue);
+    let size = 768u32;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/rayloom");
+    std::fs::create_dir_all(&out).unwrap();
+    let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4 * u64::from(size).pow(2),
+        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let shoot = |court: &Court, game: &Game| -> Vec<[u8; 4]> {
+        court.draw(device, queue, &target, size, game);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size * 4),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        queue.submit([encoder.finish()]);
+        timer.read::<[u8; 4]>(&buffer)
+    };
+    let report = |name: &str, a: &[[u8; 4]], b: &[[u8; 4]]| {
+        let mut counts = [0usize; 3];
+        let mut max = 0u8;
+        let mut amp = Vec::with_capacity(a.len() * 3);
+        let mut base = Vec::with_capacity(a.len() * 3);
+        for (pa, pb) in a.iter().zip(b.iter()) {
+            let d = (0..3).map(|c| pa[c].abs_diff(pb[c])).max().unwrap();
+            max = max.max(d);
+            for (i, t) in [2u8, 8, 24].iter().enumerate() {
+                if d > *t {
+                    counts[i] += 1;
+                }
+            }
+            let v = d.saturating_mul(6);
+            amp.extend_from_slice(&[v, v, v]);
+            base.extend_from_slice(&pa[..3]);
+        }
+        println!(
+            "{name}: changed>2 {} >8 {} >24 {} max {max} of {} pixels",
+            counts[0], counts[1], counts[2], a.len()
+        );
+        crate::benchmarks::write_png(&out.join(format!("flicker-{name}-diff.png")), size, size, &amp).unwrap();
+        crate::benchmarks::write_png(&out.join(format!("flicker-{name}-a.png")), size, size, &base).unwrap();
+    };
+    let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/models");
+    let bunny = std::fs::read(models.join("stanford-bunny.cloud")).unwrap();
+    let old_dome = std::fs::read(out.join("synthetic-dome-old.cloud")).unwrap();
+    let no_clouds = vec![0u8; gallery::BYTES / 8];
+    let courts = [
+        ("new", Court::new(device, queue, format)),
+        ("empty", Court::with_volume(device, queue, format, &bunny)),
+        ("old", Court::with_dome(device, queue, format, &bunny, &old_dome)),
+        ("none", Court::with_volume(device, queue, format, &no_clouds)),
+    ];
+    let views = [
+        ("dome-back", Vec3::new(-11., 1.58, 0.), -std::f32::consts::FRAC_PI_2),
+        ("dome-left", Vec3::new(-17., 1.58, 0.), 0.),
+        ("dome-right", Vec3::new(-17., 1.58, 0.), std::f32::consts::PI),
+        ("dome-doorwall", Vec3::new(-12., 1.58, 4.), std::f32::consts::FRAC_PI_2),
+        ("court-through-door", Vec3::new(-6., 1.58, 0.), -std::f32::consts::FRAC_PI_2),
+        ("court-control", Vec3::new(0., 1.58, 6.6), 0.),
+    ];
+    for (court_name, court) in &courts {
+        for (view_name, eye, yaw) in &views {
+            let mut game = Game::with_balls(3);
+            game.player.eye = *eye;
+            game.player.turn(*yaw, -0.31);
+            let a = shoot(court, &game);
+            game.player.eye = *eye + Vec3::new(0.001, 0., 0.);
+            let b = shoot(court, &game);
+            game.player.eye = *eye + Vec3::new(0.01, 0., 0.);
+            let c = shoot(court, &game);
+            report(&format!("{court_name}-{view_name}-1mm"), &a, &b);
+            report(&format!("{court_name}-{view_name}-1cm"), &a, &c);
+        }
+    }
+    // Subsystem isolation variants were used to attribute the speckle; the
+    // wall shader has since been prefiltered, so they are no longer run.
+}
+
+#[test]
+fn c_toggles_the_clouds_out_of_the_uniforms() {
+    let mut game = Game::with_balls(3);
+    let on = game.uniforms(64, 64, &clouds::FULL);
+    game.key(KeyCode::KeyC, true);
+    let off = game.uniforms(64, 64, &clouds::FULL);
+    let changed = on.iter().zip(&off).filter(|(a, b)| a != b).count();
+    assert_eq!(changed, clouds::CLOUDS.len(), "only the cloud size slots change");
+    game.key(KeyCode::KeyC, true);
+    assert_eq!(on, game.uniforms(64, 64, &clouds::FULL));
+}
+
+/// Render the cloud room's door wall from several distances, clouds on and
+/// off, to reproduce the owner's "two boxes overlaid" report.
+#[test]
+#[ignore = "requires a GPU, renders reproduction views for the owner"]
+fn dome_room_door_wall_views() {
+    let timer = crate::gpu::Timer::new().unwrap();
+    let (device, queue) = (&timer.device, &timer.queue);
+    let size = 768u32;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("target/rayloom/room-{}", std::process::id()));
+    println!("room previews {}", out.display());
+    std::fs::create_dir_all(&out).unwrap();
+    let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4 * u64::from(size).pow(2),
+        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let court = Court::new(device, queue, format);
+    let reference = std::env::var_os("RAYLOOM_FIXED_BAND_WGSL").map(|p| {
+        Court::fixed_band_reference(device, queue, format, &std::fs::read_to_string(p).unwrap())
+    });
+    let shoot = |court: &Court, game: &Game| {
+        court.draw(device, queue, &target, size, game);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size * 4),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        queue.submit([encoder.finish()]);
+        let rgba = timer.read::<[u8; 4]>(&buffer);
+        let rgb: Vec<u8> = rgba.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
+        rgb
+    };
+    let views = [
+        ("court", Vec3::new(0., 1.58, 5.), 0., 0.),
+        ("bunny", clouds::CLOUDS[0].centre, 0.7, 0.),
+        ("entrance", Vec3::new(-8.5, 1.58, 0.), -std::f32::consts::FRAC_PI_2, 0.14),
+        ("far-centre", Vec3::new(-24., 1.58, 0.), std::f32::consts::FRAC_PI_2, 0.),
+        ("far-left", Vec3::new(-24., 1.58, 4.), std::f32::consts::FRAC_PI_2, 0.),
+        ("far-up", Vec3::new(-24., 1.58, 0.), std::f32::consts::FRAC_PI_2, 0.3),
+        ("mid-centre", Vec3::new(-17., 1.58, 0.), std::f32::consts::FRAC_PI_2, 0.),
+        ("near-left", Vec3::new(-12., 1.58, 4.), std::f32::consts::FRAC_PI_2, 0.),
+        ("far-back", Vec3::new(-24., 1.58, 0.), -std::f32::consts::FRAC_PI_2, 0.),
+    ];
+    for (name, eye, yaw, pitch) in &views {
+        for clouds in [true, false] {
+            let mut game = Game::with_balls(3);
+            game.player.eye = *eye;
+            game.player.turn(*yaw, -0.31 - pitch);
+            if !clouds {
+                game.key(KeyCode::KeyC, true);
+            }
+            let rgb = shoot(&court, &game);
+            if let Some(other) = &reference {
+                let control = shoot(other, &game);
+                let changed = rgb.iter().zip(&control).filter(|(x,y)| x != y).count();
+                assert_eq!(changed, 0, "{name}, clouds {clouds}");
+            }
+            let state = if clouds { "clouds" } else { "noclouds" };
+            crate::benchmarks::write_png(&out.join(format!("doorwall-{name}-{state}.png")), size, size, &rgb).unwrap();
+        }
+    }
+}
+
+/// The back wall from the door end (16 m away), clouds off: the view where
+/// the owner saw the "second box". Rendered before and after the wall
+/// prefiltering fix for visual comparison.
+#[test]
+#[ignore = "requires a GPU, renders the back wall for before/after comparison"]
+fn back_wall_zigzag_check() {
+    let timer = crate::gpu::Timer::new().unwrap();
+    let (device, queue) = (&timer.device, &timer.queue);
+    let size = 768u32;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/rayloom");
+    let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4 * u64::from(size).pow(2),
+        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let shoot = |court: &Court, game: &Game, name: &str| {
+        court.draw(device, queue, &target, size, game);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size * 4),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        queue.submit([encoder.finish()]);
+        let rgba = timer.read::<[u8; 4]>(&buffer);
+        let rgb: Vec<u8> = rgba.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
+        crate::benchmarks::write_png(&out.join(format!("zigzag-{name}.png")), size, size, &rgb).unwrap();
+    };
+    let court = Court::new(device, queue, format);
+    for (view, eye, yaw) in [
+        ("back-far", Vec3::new(-9.5, 1.58, 0.), -std::f32::consts::FRAC_PI_2),
+        ("back-far-z4", Vec3::new(-9.5, 1.58, 4.), -std::f32::consts::FRAC_PI_2),
+        ("side-far", Vec3::new(-17., 1.58, 8.), 0.),
+    ] {
+        let mut game = Game::with_balls(3);
+        game.player.eye = eye;
+        game.player.turn(yaw, -0.31);
+        game.key(KeyCode::KeyC, true);
+        shoot(&court, &game, &format!("after-{view}"));
+    }
+}
+
+#[test]
+fn x_toggles_the_left_room_xray_flag() {
+    let mut game = Game::with_balls(3);
+    let off = game.uniforms(64, 64, &clouds::FULL);
+    game.key(KeyCode::KeyX, true);
+    let on = game.uniforms(64, 64, &clouds::FULL);
+    let changed = off.iter().zip(&on).filter(|(a, b)| a != b).count();
+    assert_eq!(changed, 1, "only the x-ray flag slot changes");
+    game.key(KeyCode::KeyX, true);
+    assert_eq!(off, game.uniforms(64, 64, &clouds::FULL));
+}
+
+/// X-ray views of the left room: door wall see-through to the court, back
+/// wall see-through to sky, each against the normal render.
+#[test]
+#[ignore = "requires a GPU, renders x-ray comparison views"]
+fn xray_views() {
+    let timer = crate::gpu::Timer::new().unwrap();
+    let (device, queue) = (&timer.device, &timer.queue);
+    let size = 768u32;
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let out = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/rayloom");
+    let extent = wgpu::Extent3d { width: size, height: size, depth_or_array_layers: 1 };
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let target = texture.create_view(&Default::default());
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 4 * u64::from(size).pow(2),
+        usage: wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let court = Court::new(device, queue, format);
+    let shoot = |game: &Game, name: &str| {
+        court.draw(device, queue, &target, size, game);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(size * 4),
+                    rows_per_image: None,
+                },
+            },
+            extent,
+        );
+        queue.submit([encoder.finish()]);
+        let rgba = timer.read::<[u8; 4]>(&buffer);
+        let rgb: Vec<u8> = rgba.iter().flat_map(|&[r, g, b, _]| [r, g, b]).collect();
+        crate::benchmarks::write_png(&out.join(format!("xray-{name}.png")), size, size, &rgb).unwrap();
+    };
+    for (name, eye, yaw) in [
+        ("door", Vec3::new(-17., 1.58, 0.), std::f32::consts::FRAC_PI_2),
+        ("back", Vec3::new(-17., 1.58, 0.), -std::f32::consts::FRAC_PI_2),
+        ("side", Vec3::new(-17., 1.58, 0.), 0.),
+    ] {
+        for xray in [false, true] {
+            let mut game = Game::with_balls(3);
+            game.player.eye = eye;
+            game.player.turn(yaw, -0.31);
+            if xray {
+                game.key(KeyCode::KeyX, true);
+            }
+            shoot(&game, &format!("{name}-{}", if xray { "on" } else { "off" }));
+        }
+    }
 }

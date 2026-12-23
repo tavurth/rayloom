@@ -46,7 +46,7 @@ fn bounce(p: vec3f, d: vec3f, skip: u32) -> vec3f {
         return path.emission + path.gain*stone_light(path.p,path.d,path.hit.index,path.distance);
     }
     if path.gain.x == 0.0 { return path.emission; }
-    return path.emission + path.gain * room(path.p,0.026);
+    return path.emission + path.gain * room(path.p,path.d,0.026,path.room);
 }
 
 fn sphere(p: vec3f, d: vec3f, hit: Hit) -> vec3f {
@@ -108,11 +108,10 @@ fn sphere(p: vec3f, d: vec3f, hit: Hit) -> vec3f {
     return (color+LAMP*glint*1.9)*(0.25+0.75*contact);
 }
 
-fn floor_light(p: vec3f, ray: vec3f, aa: f32) -> vec3f {
-    let id = room_index(p);
+fn floor_light(p: vec3f, ray: vec3f, aa: f32, id: u32) -> vec3f {
     let local = room_local(p,id);
     let half = room_half(id);
-    var color = deck(local.xz,half.xz,aa)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS);
+    var color = floor_deck(p,local,half,aa,id)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS);
     var shade = 1.0;
     var glow = vec3f(0.0);
     let bin = vec2u(clamp(p.xz-WORLD_MIN,vec2f(0),vec2f(f32(FLOOR_X-1u),f32(FLOOR_Z-1u))));
@@ -162,8 +161,8 @@ fn floor_light(p: vec3f, ray: vec3f, aa: f32) -> vec3f {
         rgb = statue_light(path.p,path.d,path.hit.index,path.distance);
     } else if path.gain.x>0.0 {
         let aa = max(0.001,path.distance*0.86/size);
-        if path.p.y<0.0002 { rgb = floor_light(path.p,path.d,aa); }
-        else { rgb = room(path.p,aa); }
+        if path.p.y<0.0002 { rgb = floor_light(path.p,path.d,aa,path.room); }
+        else { rgb = room(path.p,path.d,aa,path.room); }
     }
     rgb = path.emission + path.gain*rgb;
     let screen_xy = pixel.xy*2.0/game.viewport.xy-1.0;

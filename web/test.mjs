@@ -32,7 +32,7 @@ g.cloud_release();
 g.cloud_input(1);
 assert.equal(g.cloud_decode(),0);
 g.cloud_release();
-const dome = read('docs/models/synthetic-dome.cloud');
+const dome = read('docs/models/storm-cumulus.cloud');
 const domeInput = g.dome_input(dome.length);
 new Uint8Array(g.memory.buffer,domeInput,dome.length).set(dome);
 const domeDense = g.dome_decode();

@@ -90,6 +90,14 @@ can then run without scene geometry.
 `rayloom_pair` and `rayloom_over` as shader source without bindings. The
 [cloud renderer](src/gpu/cloud.rs) prepends it to its own compute shader.
 
+For a volume sampled at unit intervals, pass four filter-expanded boxes
+to `rayloom_unit_span4`. Each lane holds one box in the same coordinates
+as the ray. The direction is the displacement per step. Skip empty spans,
+use `rayloom_unit_midpoints` for groups of four complete steps, and keep
+the fractional tail on the segment cursor. The arena fits the boxes to
+occupied rows when decoding each volume. The host owns the box layout
+and the texture.
+
 ## Play in a browser
 
 The Pages header runs the same Rust arena and WGSL as the desktop viewer.
@@ -105,7 +113,7 @@ these devices. Other browsers use the display pixel ratio and start with
 Press **J** or tap **Rabbits** to visit the right-hand gallery and again to return
 to the court. **A** and **D** walk toward the left cumulonimbus and right gallery;
 **S** backs into the rear mirror room. **V** cycles through the rabbit, Marcus Aurelius and Selene. **T** toggles a cobalt
-pattern on the centrepiece. The same controls are buttons on touch screens.
+pattern on the centrepiece. **C** toggles the clouds off and on. **X** makes the left room's walls invisible (x-ray). The same controls are buttons on touch screens.
 Keyboard input applies while the canvas is focused. The browser reports
 frame intervals measured with requestAnimationFrame. They include display
 pacing and can differ from the native offscreen times in the paper.
@@ -324,9 +332,14 @@ cargo test --locked --release --features gpu -- shared_interior --nocapture
 
 On the [web](https://tavurth.github.io/rayloom/), select **Play arena**.
 In the native viewer press **G**. Walk through the white rabbit to the
-right of the goal. **S** reaches the two cloud rabbits in the rear mirror
-room; **D** or **J** reaches the two in the right-hand jade gallery. **A**
-enters the left room and its large synthetic cumulonimbus. Both players and
+right of the goal. **A** enters the left room and its storm cumulus.
+The storm uses nested billows and a turbulent boundary. Its sky and two sun
+responses share a single offline scattering solve in the same 128³ format
+as the court rabbit. A directional lobe approximates the first scattering
+event for a fraction of the two sunlight responses. The remaining response
+stays diffuse. The storm also casts a baked shadow on the floor. Its atlas
+reserves the bottom row of each Z slice for the three light losses, sampled
+once at a floor hit. Both players and
 balls pass through the clouds. Mirrors and glass can send a ray through them again.
 
 The [solver](src/cpu/streams.rs) samples the two angular dimensions of

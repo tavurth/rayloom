@@ -38,6 +38,8 @@ pub(super) struct Game {
     #[cfg(not(target_arch = "wasm32"))]
     pub active: bool,
     mirrors: bool,
+    clouds: bool,
+    xray: bool,
     bounces: u32,
     pub(crate) secondary_limit: u32,
     pub(crate) textured: bool,
@@ -63,6 +65,8 @@ impl Game {
             #[cfg(not(target_arch = "wasm32"))]
             active: false,
             mirrors: false,
+            clouds: true,
+            xray: false,
             bounces: 6,
             secondary_limit: 2,
             textured: true,
@@ -153,6 +157,8 @@ impl Game {
                 }
             }
             KeyCode::KeyM if down => self.mirrors = !self.mirrors,
+            KeyCode::KeyC if down => self.clouds = !self.clouds,
+            KeyCode::KeyX if down => self.xray = !self.xray,
             _ => self.player.key(key, down),
         }
     }
@@ -168,7 +174,7 @@ impl Game {
         }
         let score = self.score();
         let status = if score == 3 { "Clear!" } else { "Gold into the goal" };
-        format!("Rayloom  ·  {status}  ·  {score}/3   J  rabbits   V  statue   T  texture   B  secondary {}   Tab  settings   M  mirrors   WASD  move   Click  kick   G  viewer",self.secondary_limit)
+        format!("Rayloom  ·  {status}  ·  {score}/3   J  rabbits   V  statue   T  texture   B  secondary {}   Tab  settings   M  mirrors   C  clouds   X  x-ray   WASD  move   Click  kick   G  viewer",self.secondary_limit)
     }
 
     pub fn advance(&mut self, dt: f32) -> bool {

@@ -128,7 +128,7 @@ await reduced.elements.launch.onclick({pointerType:'touch'});
 assert.equal(reduced.requests,6);
 assert.ok(reduced.cloud);
 assert.deepEqual(reduced.cloudLayers,[0,128]);
-assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud','models/synthetic-dome.cloud','models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf']);
+assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud','models/storm-cumulus.cloud','models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf']);
 assert.ok(!reduced.document.pointerLockElement);
 
 const denied = setup('denied');

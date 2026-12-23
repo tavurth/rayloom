@@ -7,7 +7,7 @@
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)');
   let loading, paused = reduced.matches;
   const keys = ['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowLeft','ArrowDown',
-    'ArrowRight','ShiftLeft','Space','KeyM','KeyN','KeyR','KeyJ','KeyB','KeyT','KeyV'];
+    'ArrowRight','ShiftLeft','Space','KeyM','KeyN','KeyR','KeyJ','KeyB','KeyT','KeyV','KeyC','KeyX'];
   let game, render, dragging, frame = 0, last = 0, panel = false;
   const depth = el('depth'), cadence = el('cadence');
   let visible = false, sampleStart = 0, intervals = 0;
@@ -31,7 +31,7 @@
     if (!adapter) throw new Error('No WebGPU adapter available');
     const fresh = url => fetch(url,{cache:'no-store'});
     const [response,cloudFile,domeFile,...models] = await Promise.all([
-      fresh('arena.wasm'),fresh('models/stanford-bunny.cloud'),fresh('models/synthetic-dome.cloud'),
+      fresh('arena.wasm'),fresh('models/stanford-bunny.cloud'),fresh('models/storm-cumulus.cloud'),
       fresh('models/stanford-bunny.sdf'),fresh('models/roman.sdf'),fresh('models/bust.sdf')
     ]);
     if (!cloudFile.ok || !domeFile.ok) throw new Error('Missing cloud volume');

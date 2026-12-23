@@ -29,6 +29,21 @@ pub(super) const GALLERY_BACK: f32 = BOUNDS.x + 2. * BOUNDS.z;
 pub(super) const DOME_DOOR: f32 = -BOUNDS.x;
 pub(super) const DOME_BACK: f32 = -GALLERY_BACK;
 
+// The enclosing hall, seen only through the left room's x-ray walls and
+// ceiling: four times the rooms' bounding box, centred on it. Its walls are
+// mirrors; the rooms sit inside it as solid dark boxes.
+pub(super) const HUGE: usize = 4;
+pub(super) const HUGE_CENTRE: Vec3 = Vec3::new(
+    (GALLERY_BACK + DOME_BACK) * 0.5,
+    BOUNDS.y * 0.5,
+    (MIRROR_BACK - BOUNDS.z) * 0.5,
+);
+pub(super) const HUGE_HALF: Vec3 = Vec3::new(
+    (GALLERY_BACK - DOME_BACK) * 2.0,
+    BOUNDS.y * 2.0,
+    (MIRROR_BACK + BOUNDS.z) * 2.0,
+);
+
 // The court and rear room retain their original coordinates. The side rooms
 // are the same 18 m long, rotated a quarter turn around the court.
 pub(super) const ROOMS: [Room; 4] = [

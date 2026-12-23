@@ -11,6 +11,7 @@ struct Orb {
 struct Cloud {
     centre: vec4f, // world centre and side length
     pose: vec4f, // yaw cosine, sine, evening light fraction, texture layer
+    gain: vec4f, // compose multipliers for the baked sky, key-sun and rim-sun channels
 }
 struct Statue {
     centre: vec4f, // position, box width
@@ -21,7 +22,7 @@ const MASK_GROUPS = MAX_BALLS/128u;
 struct Game {
     eye: vec4f,
     look: vec4f,
-    bounds: vec4f,
+    bounds: vec4f, // x: left-room x-ray flag (bounds.xyz otherwise unread), w: goal half-width
     status: vec4f,
     pointer: vec4f,
     mirrors: vec4f, // court walls, highest ball, bounce limit, slider maximum
@@ -83,7 +84,12 @@ fn ceiling(p: vec2f, aa: f32) -> vec3f {
                 + AQUA*0.8*line(abs(p.x)-6.7,0.04,aa);
 }
 
+// aa is the pixel footprint at the hit point, already stretched for grazing
+// angles by room(). Fine decoration fades to its mean once the footprint
+// approaches the feature size (docs/antialiasing.md: thin things are drawn
+// as their mean below a pixel).
 fn walls(p: vec3f, local: vec3f, half: vec3f, room: u32, aa: f32) -> vec3f {
+    let detail = 1.0-smoothstep(0.05,0.4,aa);
     let face = point_face(p, room);
     let axis = face / 2u;
     let side = axis == 0u;
@@ -95,15 +101,21 @@ fn walls(p: vec3f, local: vec3f, half: vec3f, room: u32, aa: f32) -> vec3f {
     var color = vec3f(0.048,0.073,0.106)*(0.85+0.2*cos(x*PI));
     color *= 1.0-0.68*line(seam,0.013,aa);
     color *= 0.7+0.3*smoothstep(0.0,0.66,y);
-    // Clerestory glazing with a dusk skyline and dark mullions.
-    if y > 3.85 && y < 6.25 {
+    // Clerestory glazing with a dusk skyline and dark mullions. The band's
+    // cuts and the skyline edges widen with the pixel footprint, and the
+    // fine detail fades to its mean below a pixel, so the band stays stable
+    // at distance and at grazing angles.
+    let band = smoothstep(3.85-aa,3.85+aa,y)*(1.0-smoothstep(6.25-aa,6.25+aa,y));
+    if band > 0.0 {
         let h = (y-3.85)/2.4;
-        let sky = mix(vec3f(1.7,0.67,0.32),vec3f(0.12,0.27,0.58),pow(h,0.66));
-        let ridge = 0.16+0.11*sin(x*0.8)+0.05*sin(2.9*x)+0.025*sin(6.3*x);
-        let city = 0.065+0.12*fract(sin(floor(x*4.0)*23.1)*89.0);
-        color = mix(vec3f(0.24,0.21,0.32),sky,smoothstep(ridge-0.004,ridge+0.004,h));
-        color = mix(vec3f(0.045,0.065,0.113),color,smoothstep(city-0.002,city+0.002,h));
-        color *= 1.0-0.96*line(frame,0.042,aa);
+        let hw = aa/2.4;
+        let sky = mix(vec3f(1.7,0.67,0.32),vec3f(0.12,0.27,0.58),pow(clamp(h,0.0,1.0),0.66));
+        let ridge = 0.16+detail*(0.11*sin(x*0.8)+0.05*sin(2.9*x)+0.025*sin(6.3*x));
+        let city = mix(0.125,0.065+0.12*fract(sin(floor(x*4.0)*23.1)*89.0),detail);
+        var glazing = mix(vec3f(0.24,0.21,0.32),sky,smoothstep(ridge-max(0.004,hw),ridge+max(0.004,hw),h));
+        glazing = mix(vec3f(0.045,0.065,0.113),glazing,smoothstep(city-max(0.002,hw),city+max(0.002,hw),h));
+        glazing *= 1.0-0.96*line(frame,0.042,aa);
+        color = mix(color,glazing,band);
     }
     color += LAMP*0.17*exp(-abs(y-3.8)*4.0);
     color += accent*(2.6*line(y-0.22,0.032,aa)+0.19*exp(-abs(y-0.22)*4.6));
@@ -111,7 +123,11 @@ fn walls(p: vec3f, local: vec3f, half: vec3f, room: u32, aa: f32) -> vec3f {
     if side {
         let slat = line(frame-0.26,0.055,aa)*line(y-1.84,1.17,aa);
         color += accent*0.38*slat;
-        color += accent*0.17*line(abs(y-1.8)-0.53*fract(1.6*x),0.07,aa)*line(x,1.23,aa);
+        // A continuous triangle wave instead of the old fract() sawtooth:
+        // the sawtooth jumped 0.53 m vertically every 0.625 m, and those
+        // jumping columns aliased into speckle that swept as the camera moved.
+        let zig = 0.53*(1.0-abs(2.0*fract(1.6*x)-1.0));
+        color += accent*0.17*detail*line(abs(y-1.8)-zig,0.07,aa)*line(x,1.23,aa);
     }
     if connection(room, face) != NO_ROOM {
         let frame_edge = max(abs(x)-DOOR_HALF_WIDTH, y-DOOR_HEIGHT);
@@ -136,13 +152,20 @@ fn walls(p: vec3f, local: vec3f, half: vec3f, room: u32, aa: f32) -> vec3f {
     return color;
 }
 
-fn room(p: vec3f, aa: f32) -> vec3f {
-    let id = room_index(p);
+fn room(p: vec3f, d: vec3f, aa: f32, id: u32) -> vec3f {
+    if id == HUGE_ROOM {
+        // The enclosing hall's floor and ceiling: plain dark surfaces. Its
+        // vertical walls are mirrors and never reach here directly.
+        return vec3f(0.02,0.028,0.045);
+    }
     let local = room_local(p, id);
     let half = room_half(id);
-    if p.y<0.0002 { return deck(local.xz,half.xz,aa)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS); }
+    if p.y<0.0002 { return floor_deck(p,local,half,aa,id)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS); }
     if p.y>2.0*half.y-0.0002 { return ceiling(local.xz,aa)+spill(p,vec3f(0,-1,0),0.0,MAX_BALLS); }
     let face = point_face(p, id);
     let n = -face_normal(face);
-    return walls(p,local,half,id,aa)+spill(p,n,0.0,MAX_BALLS);
+    // The along-wall footprint stretches at grazing angles; prefilter the
+    // wall's decoration by the stretched footprint, capped at 5x.
+    let fp = aa/max(abs(dot(d,n)),0.2);
+    return walls(p,local,half,id,fp)+spill(p,n,0.0,MAX_BALLS);
 }

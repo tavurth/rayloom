@@ -1,7 +1,7 @@
 //! Identical camera, material data and WGSL for desktop and web.
 use super::{
     arena::{self, MAX, MIN, WORLD_MAX, WORLD_MIN},
-    clouds::CLOUDS,
+    clouds::{self, CLOUDS},
     gallery, lights, Finish, Game, BAR, BOUNDS, GOAL,
 };
 #[cfg(not(target_arch = "wasm32"))]
@@ -15,7 +15,7 @@ const _: () = assert!(MAX % 128 == 0);
 const LIGHT_OFFSET: usize = 6 + 2 * MAX;
 const STATUE_OFFSET: usize = LIGHT_OFFSET + 2 * lights::COUNT;
 const CLOUD_OFFSET: usize = STATUE_OFFSET + 3 * gallery::STATUES.len();
-const SUPPORT: usize = CLOUD_OFFSET + 2 * CLOUDS.len();
+const SUPPORT: usize = CLOUD_OFFSET + 3 * CLOUDS.len();
 const BANDS: usize = SUPPORT + 10;
 const GRIDS: usize = BANDS + gallery::MODELS * 4;
 const MASKS: usize = GRIDS + 2 * (MAX / 128);
@@ -43,7 +43,8 @@ impl Game {
         data[0] = self.player.eye.extend(size).to_array();
         let target = self.target();
         data[1] = self.player.forward().extend(target.map_or(-1., |i| i as f32)).to_array();
-        data[2] = BOUNDS.extend(GOAL).to_array();
+        // bounds.xyz is unread by the shader; bounds.x carries the x-ray flag.
+        data[2] = [self.xray as u8 as f32, BOUNDS.y, BOUNDS.z, GOAL];
         data[3] = [BAR, self.score() as f32, self.balls.len() as f32, self.panel.open as u8 as f32];
         data[4] = [self.panel.cursor.x, self.panel.cursor.y, MIN as f32, MAX as f32];
         let highest = self.balls.iter().filter(|b| b.radius > 0.).map(|b| b.p.y + b.radius).fold(0f32, f32::max);
@@ -83,8 +84,12 @@ impl Game {
             data[STATUE_OFFSET + 3 * i + 2] = [s.yaw.cos(), s.yaw.sin(), material, models[s.model].radius * s.size];
         }
         for (i, cloud) in CLOUDS.iter().enumerate() {
-            data[CLOUD_OFFSET + 2 * i] = cloud.centre.extend(cloud.size).to_array();
-            data[CLOUD_OFFSET + 2 * i + 1] = [cloud.yaw.cos(), cloud.yaw.sin(), cloud.dusk, cloud.layer];
+            let bounds = &support[cloud.layer as usize];
+            let occupied = (0..4).any(|j| bounds[0][j] <= bounds[1][j]);
+            let size = if self.clouds && occupied { cloud.size } else { 0. };
+            data[CLOUD_OFFSET + 3 * i] = cloud.centre.extend(size).to_array();
+            data[CLOUD_OFFSET + 3 * i + 1] = [cloud.yaw.cos(), cloud.yaw.sin(), cloud.dusk, cloud.layer];
+            data[CLOUD_OFFSET + 3 * i + 2] = cloud.gain.extend(0.).to_array();
         }
         for (dst, src) in data[SUPPORT..BANDS].chunks_exact_mut(5).zip(support) {
             dst.copy_from_slice(src);
@@ -218,6 +223,12 @@ fn geometry_constants() -> String {
         ));
     }
     source.push_str(&format!(
+        "const HUGE_ROOM: u32 = {}u;\nconst HUGE_CENTRE: vec3f = {};\nconst HUGE_HALF: vec3f = {};\n",
+        arena::HUGE,
+        wgsl_vec3(arena::HUGE_CENTRE),
+        wgsl_vec3(arena::HUGE_HALF)
+    ));
+    source.push_str(&format!(
         "const NO_ROOM: u32 = 255u;\nconst DOOR_HALF_WIDTH: f32 = {GOAL:?};\nconst DOOR_HEIGHT: f32 = {BAR:?};\nconst MIRROR_DOOR: f32 = {:?};\nconst MIRROR_BACK: f32 = {:?};\nconst GALLERY_DOOR: f32 = {:?};\nconst GALLERY_BACK: f32 = {:?};\nconst DOME_DOOR: f32 = {:?};\nconst DOME_BACK: f32 = {:?};\nconst WORLD_MIN: vec2f = vec2f({:?},{:?});\nconst WORLD_MAX: vec2f = vec2f({:?},{:?});\n",
         arena::MIRROR_DOOR,
         arena::MIRROR_BACK,
@@ -238,8 +249,16 @@ pub(crate) fn shader() -> String {
 }
 
 pub(super) fn shader_options(shadows: bool, bands: bool) -> String {
+    let direction = |v: Vec3| {
+        let [x, y, z] = v.normalize().to_array();
+        format!("vec3f({x:?}, {y:?}, {z:?})")
+    };
+    let storm = format!(
+        "const STORM: u32 = {}u;\nconst STORM_KEY = {};\nconst STORM_RIM = {};\nconst PHASE_G = {:?};\nconst DIRECT_FRACTION = {:?};",
+        clouds::STORM, direction(clouds::KEY), direction(clouds::RIM), clouds::ASYMMETRY, clouds::DIRECT_FRACTION,
+    );
     format!(
-        "const FLOOR_X: u32 = {FLOOR_X}u;\nconst FLOOR_Z: u32 = {FLOOR_Z}u;\nconst BALL_SHADOWS: bool = {shadows};\nconst STATUE_BANDS: bool = {bands};\nconst MAX_BALLS: u32 = {MAX}u;\nconst AXIS_BINS: u32 = {axis_bins}u;\nconst LIGHT_COUNT: u32 = {light_count}u;\nconst SHADOW_BINS: u32 = {shadow_bins}u;\nconst CORE: f32 = {core};\nconst STATUE_COUNT: u32 = {statue_count}u;\nconst CLOUD_COUNT: u32 = {cloud_count}u;\nconst PI: f32 = {pi};\n{geometry}\n{rooms}\n{transport}\n{segments}\n{lights}\n{balls}\n{gallery}\n{clouds}\n{mirrors}\n{panel}",
+        "const FLOOR_X: u32 = {FLOOR_X}u;\nconst FLOOR_Z: u32 = {FLOOR_Z}u;\nconst BALL_SHADOWS: bool = {shadows};\nconst STATUE_BANDS: bool = {bands};\nconst MAX_BALLS: u32 = {MAX}u;\nconst AXIS_BINS: u32 = {axis_bins}u;\nconst LIGHT_COUNT: u32 = {light_count}u;\nconst SHADOW_BINS: u32 = {shadow_bins}u;\nconst CORE: f32 = {core};\nconst STATUE_COUNT: u32 = {statue_count}u;\nconst CLOUD_COUNT: u32 = {cloud_count}u;\nconst PI: f32 = {pi};\n{storm}\n{geometry}\n{rooms}\n{transport}\n{segments}\n{lights}\n{balls}\n{gallery}\n{clouds}\n{mirrors}\n{panel}",
         axis_bins = segments::BINS,
         light_count = lights::COUNT,
         shadow_bins = lights::BINS,

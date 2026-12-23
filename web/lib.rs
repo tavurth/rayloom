@@ -26,10 +26,12 @@ enum KeyCode {
     KeyB,
     KeyT,
     KeyV,
+    KeyC,
+    KeyX,
 }
 use KeyCode::*;
 const KEYS: &[KeyCode] = &[
-    KeyW, KeyA, KeyS, KeyD, ArrowUp, ArrowLeft, ArrowDown, ArrowRight, ShiftLeft, Space, KeyM, KeyN, KeyR, KeyJ, KeyB, KeyT, KeyV,
+    KeyW, KeyA, KeyS, KeyD, ArrowUp, ArrowLeft, ArrowDown, ArrowRight, ShiftLeft, Space, KeyM, KeyN, KeyR, KeyJ, KeyB, KeyT, KeyV, KeyC, KeyX,
 ];
 
 thread_local! {

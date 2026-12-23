@@ -20,14 +20,35 @@ impl Court {
     pub(super) fn with_shader(device: &Device, queue: &Queue, format: TextureFormat, source: &str) -> Self {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/models");
         let packed = std::fs::read(root.join("stanford-bunny.cloud")).expect("missing Stanford Bunny cloud");
-        let dome = std::fs::read(root.join("synthetic-dome.cloud")).expect("missing synthetic dome cloud");
+        let dome = std::fs::read(root.join("storm-cumulus.cloud")).expect("missing storm cumulus cloud");
         Self::build(device, queue, format, &packed, &dome, source)
+    }
+
+    #[cfg(test)]
+    pub(super) fn fixed_band_reference(device: &Device, queue: &Queue, format: TextureFormat, source: &str) -> Self {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/models");
+        let bunny = std::fs::read(root.join("stanford-bunny.cloud")).unwrap();
+        let storm = std::fs::read(root.join("storm-cumulus.cloud")).unwrap();
+        let mut court = Self::build(device, queue, format, &bunny, &storm, source);
+        court.support = [super::clouds::fixed_support(&bunny), super::clouds::fixed_support(&storm)];
+        court
     }
 
     #[cfg(test)]
     pub(crate) fn with_volume(device: &Device, queue: &Queue, format: TextureFormat, packed: &[u8]) -> Self {
         let empty = vec![0; gallery::BYTES / 8];
         Self::build(device, queue, format, packed, &empty, &shader())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_dome(
+        device: &Device,
+        queue: &Queue,
+        format: TextureFormat,
+        packed: &[u8],
+        dome: &[u8],
+    ) -> Self {
+        Self::build(device, queue, format, packed, dome, &shader())
     }
 
     fn build(

@@ -18,6 +18,7 @@ fn room_center(room: u32) -> vec3f {
     if room == MIRROR_ROOM { return MIRROR_CENTRE; }
     if room == GALLERY_ROOM { return GALLERY_CENTRE; }
     if room == DOME_ROOM { return DOME_CENTRE; }
+    if room == HUGE_ROOM { return HUGE_CENTRE; }
     return COURT_CENTRE;
 }
 
@@ -25,6 +26,7 @@ fn room_half(room: u32) -> vec3f {
     if room == MIRROR_ROOM { return MIRROR_HALF; }
     if room == GALLERY_ROOM { return GALLERY_HALF; }
     if room == DOME_ROOM { return DOME_HALF; }
+    if room == HUGE_ROOM { return HUGE_HALF; }
     return COURT_HALF;
 }
 
@@ -37,6 +39,15 @@ fn room_index(p: vec3f) -> u32 {
     }
     if p.x < DOME_DOOR && p.x >= DOME_BACK && abs(p.z) <= DOME_HALF.z {
         return DOME_ROOM;
+    }
+    // The court is the fallback for the four rooms; make it explicit (with a
+    // small epsilon for hit-point round-off) so the hall check below only
+    // catches points genuinely outside every room.
+    if abs(p.x) <= COURT_HALF.x+1e-4 && p.y >= -1e-4 && p.y <= 2.0*COURT_HALF.y+1e-4 && abs(p.z) <= COURT_HALF.z+1e-4 {
+        return COURT_ROOM;
+    }
+    if abs(p.x-HUGE_CENTRE.x) <= HUGE_HALF.x+1e-4 && p.y >= HUGE_CENTRE.y-HUGE_HALF.y-1e-4 && p.y <= HUGE_CENTRE.y+HUGE_HALF.y+1e-4 && abs(p.z-HUGE_CENTRE.z) <= HUGE_HALF.z+1e-4 {
+        return HUGE_ROOM;
     }
     return COURT_ROOM;
 }
@@ -102,6 +113,20 @@ fn room_exit(o: vec3f, d: vec3f, room: u32) -> RoomExit {
     return RoomExit(max(plane, 0.0), face);
 }
 
+// Entry distance into a room's box along the ray, or 1e6 on a miss. Used
+// from the enclosing hall, where the rooms are solid boxes seen from outside.
+fn room_entry(o: vec3f, d: vec3f, room: u32) -> f32 {
+    let c = room_center(room);
+    let h = room_half(room);
+    let inv = 1.0/select(d,vec3f(1e-12),abs(d)>vec3f(1e-12));
+    let a = (c-h-o)*inv;
+    let b = (c+h-o)*inv;
+    let tmin = max(max(min(a.x,b.x),min(a.y,b.y)),min(a.z,b.z));
+    let tmax = min(min(max(a.x,b.x),max(a.y,b.y)),max(a.z,b.z));
+    if tmax < max(tmin,0.0) { return 1e6; }
+    return max(tmin,0.0);
+}
+
 fn point_face(p: vec3f, room: u32) -> u32 {
     let local = room_local(p, room);
     let edge = room_half(room) - abs(local);
@@ -116,9 +141,55 @@ fn boundary(origin: vec3f, direction: vec3f) -> Boundary {
     var o = origin;
     var travel = 0.0;
     var room = room_index(o);
+    let xray = game.bounds.x > 0.5;
     for (var i = 0u; i < 8u; i++) {
+        if room == HUGE_ROOM {
+            // Inside the enclosing hall: the rooms ahead are solid boxes seen
+            // from outside; otherwise the ray reaches the hall's mirrored wall.
+            let exit = room_exit(o, direction, room);
+            var best = exit.t;
+            var best_room = HUGE_ROOM;
+            for (var r = 0u; r < 4u; r++) {
+                let t = room_entry(o, direction, r);
+                if t < best {
+                    best = t;
+                    best_room = r;
+                }
+            }
+            if best_room != HUGE_ROOM {
+                let hit = o + direction * best;
+                let face = point_face(hit, best_room);
+                return Boundary(travel + best, face_flip(face), false, best_room, face, false);
+            }
+            return Boundary(travel + exit.t, face_flip(exit.face), true, room, exit.face, false);
+        }
         let exit = room_exit(o, direction, room);
         let p = o + direction * exit.t;
+        // X-ray: the left room's walls and ceiling are invisible. The shared
+        // door wall opens into the court from both sides; its other walls and
+        // its ceiling let the ray continue into the enclosing mirrored hall.
+        // The floor stays solid.
+        if xray && room == DOME_ROOM && exit.face == 1u {
+            let advance = exit.t + 0.0002;
+            travel += advance;
+            o += direction * advance;
+            room = COURT_ROOM;
+            continue;
+        }
+        if xray && room == COURT_ROOM && exit.face == 0u {
+            let advance = exit.t + 0.0002;
+            travel += advance;
+            o += direction * advance;
+            room = DOME_ROOM;
+            continue;
+        }
+        if xray && room == DOME_ROOM && exit.face != 2u {
+            let advance = exit.t + 0.0002;
+            travel += advance;
+            o += direction * advance;
+            room = HUGE_ROOM;
+            continue;
+        }
         let next = connection(room, exit.face);
         if next != NO_ROOM && door_open(room, exit.face, p) {
             let advance = exit.t + 0.0002;
