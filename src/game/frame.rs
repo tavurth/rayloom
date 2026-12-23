@@ -1,6 +1,6 @@
 //! Identical camera, material data and WGSL for desktop and web.
 use super::{
-    arena::{MAX, MIN},
+    arena::{self, MAX, MIN, WORLD_MAX, WORLD_MIN},
     clouds::CLOUDS,
     gallery, lights, Finish, Game, BAR, BOUNDS, GOAL,
 };
@@ -16,13 +16,13 @@ const LIGHT_OFFSET: usize = 6 + 2 * MAX;
 const STATUE_OFFSET: usize = LIGHT_OFFSET + 2 * lights::COUNT;
 const CLOUD_OFFSET: usize = STATUE_OFFSET + 3 * gallery::STATUES.len();
 const SUPPORT: usize = CLOUD_OFFSET + 2 * CLOUDS.len();
-const BANDS: usize = SUPPORT + 5;
+const BANDS: usize = SUPPORT + 10;
 const GRIDS: usize = BANDS + gallery::MODELS * 4;
 const MASKS: usize = GRIDS + 2 * (MAX / 128);
 const FLOOR: usize = MASKS + segments::ROWS * (MAX / 128);
-// Unit strips over the court width and all three rooms.
-const FLOOR_X: usize = (2. * BOUNDS.x) as usize;
-const FLOOR_Z: usize = (6. * BOUNDS.z) as usize;
+// Unit strips over the complete cross-shaped world.
+const FLOOR_X: usize = (WORLD_MAX.x - WORLD_MIN.x) as usize;
+const FLOOR_Z: usize = (WORLD_MAX.z - WORLD_MIN.z) as usize;
 const SHADOWS: usize = FLOOR + (FLOOR_X + FLOOR_Z) * (MAX / 128);
 const VIEWPORT: usize = SHADOWS + lights::COUNT * lights::ROWS * (MAX / 128);
 const _: () = assert!(size_of::<Uniforms>() <= 65536);
@@ -31,12 +31,15 @@ pub(crate) type Uniforms = [[f32; 4]; VIEWPORT + 1];
 pub(crate) const EMPTY: Uniforms = [[0.; 4]; VIEWPORT + 1];
 
 impl Game {
-    pub(crate) fn uniforms(&self, width: u32, height: u32, support: &super::clouds::Support) -> Uniforms {
+    pub(crate) fn uniforms(&self, width: u32, height: u32, support: &super::clouds::Supports) -> Uniforms {
         let mut data = EMPTY;
         let size = width.min(height) as f32;
-        // Include the radii so a ball halfway through a door is visible from both sides.
-        let far_z = self.balls.iter().filter(|b| b.radius > 0.).map(|b| b.p.z + b.radius).fold(-BOUNDS.z, f32::max);
-        data[VIEWPORT] = [width as f32, height as f32, far_z, self.secondary_limit.min(self.bounces) as f32];
+        data[VIEWPORT] = [
+            width as f32,
+            height as f32,
+            arena::room_index(self.player.eye) as f32,
+            self.secondary_limit.min(self.bounces) as f32,
+        ];
         data[0] = self.player.eye.extend(size).to_array();
         let target = self.target();
         data[1] = self.player.forward().extend(target.map_or(-1., |i| i as f32)).to_array();
@@ -81,9 +84,11 @@ impl Game {
         }
         for (i, cloud) in CLOUDS.iter().enumerate() {
             data[CLOUD_OFFSET + 2 * i] = cloud.centre.extend(cloud.size).to_array();
-            data[CLOUD_OFFSET + 2 * i + 1] = [cloud.yaw.cos(), cloud.yaw.sin(), cloud.dusk, 0.];
+            data[CLOUD_OFFSET + 2 * i + 1] = [cloud.yaw.cos(), cloud.yaw.sin(), cloud.dusk, cloud.layer];
         }
-        data[SUPPORT..BANDS].copy_from_slice(support);
+        for (dst, src) in data[SUPPORT..BANDS].chunks_exact_mut(5).zip(support) {
+            dst.copy_from_slice(src);
+        }
         // Each 128-bit group gets its own fitted coordinate system. Keep
         // the original IDs so floor, light and ray masks remain compatible.
         for (group, balls) in self.balls.chunks(128).enumerate() {
@@ -117,7 +122,10 @@ impl Game {
             // Glow and the targeting ring have independent falloffs.
             let global = matches!(ball.finish, Finish::Glow(_)) || Some(id) == target || y < r;
             for (base, count, centre, shift) in
-                [(0, FLOOR_X, ball.p.x + BOUNDS.x, 0.44 * y), (FLOOR_X, FLOOR_Z, ball.p.z + BOUNDS.z, -0.23 * y)]
+                [
+                    (0, FLOOR_X, ball.p.x - WORLD_MIN.x, 0.44 * y),
+                    (FLOOR_X, FLOOR_Z, ball.p.z - WORLD_MIN.z, -0.23 * y),
+                ]
             {
                 let lo = if global { 0 } else { ((centre + shift.min(0.) - reach) as usize).min(count - 1) };
                 let hi = if global { count - 1 } else { ((centre + shift.max(0.) + reach) as usize).min(count - 1) };
@@ -149,13 +157,15 @@ fn floor_masks_cover_offset_shadows_and_keep_global_effects() {
             rows[row][id / 32 % 4].to_bits() & (1 << (id % 32)) != 0
         })
     };
+    let x = (0. - WORLD_MIN.x) as usize;
+    let z = (18. - WORLD_MIN.z) as usize;
     for id in [0, 127, 255] {
-        assert!(present(id, 8, 27));
-        assert!(present(id, 14, 26)); // shifted in +x
-        assert!(present(id, 9, 21)); // shifted in -z
+        assert!(present(id, x, z));
+        assert!(present(id, x + 6, z - 1)); // shifted in +x
+        assert!(present(id, x + 1, z - 6)); // shifted in -z
         assert!(!present(id, 0, 0));
     }
-    assert!(!present(32, 8, 27));
+    assert!(!present(32, x, z));
     for id in [31, 128] {
         assert!(present(id, 0, 0) && present(id, FLOOR_X - 1, FLOOR_Z - 1));
     }
@@ -188,28 +198,65 @@ fn moving_balls_survive_packed_masks() {
     }
 }
 
+fn wgsl_vec3(v: Vec3) -> String {
+    format!("vec3f({:?},{:?},{:?})", v.x, v.y, v.z)
+}
+
+fn geometry_constants() -> String {
+    let mut source = String::new();
+    for (name, index) in [
+        ("COURT", arena::COURT),
+        ("MIRROR", arena::MIRRORS),
+        ("GALLERY", arena::GALLERY),
+        ("DOME", arena::DOME),
+    ] {
+        let room = arena::ROOMS[index];
+        source.push_str(&format!(
+            "const {name}_ROOM: u32 = {index}u;\nconst {name}_CENTRE: vec3f = {};\nconst {name}_HALF: vec3f = {};\n",
+            wgsl_vec3(room.centre),
+            wgsl_vec3(room.half)
+        ));
+    }
+    source.push_str(&format!(
+        "const NO_ROOM: u32 = 255u;\nconst DOOR_HALF_WIDTH: f32 = {GOAL:?};\nconst DOOR_HEIGHT: f32 = {BAR:?};\nconst MIRROR_DOOR: f32 = {:?};\nconst MIRROR_BACK: f32 = {:?};\nconst GALLERY_DOOR: f32 = {:?};\nconst GALLERY_BACK: f32 = {:?};\nconst DOME_DOOR: f32 = {:?};\nconst DOME_BACK: f32 = {:?};\nconst WORLD_MIN: vec2f = vec2f({:?},{:?});\nconst WORLD_MAX: vec2f = vec2f({:?},{:?});\n",
+        arena::MIRROR_DOOR,
+        arena::MIRROR_BACK,
+        arena::GALLERY_DOOR,
+        arena::GALLERY_BACK,
+        arena::DOME_DOOR,
+        arena::DOME_BACK,
+        WORLD_MIN.x,
+        WORLD_MIN.z,
+        WORLD_MAX.x,
+        WORLD_MAX.z,
+    ));
+    source
+}
+
 pub(crate) fn shader() -> String {
     shader_options(true, true)
 }
 
 pub(super) fn shader_options(shadows: bool, bands: bool) -> String {
     format!(
-        "const FLOOR_X: u32 = {FLOOR_X}u;\nconst FLOOR_Z: u32 = {FLOOR_Z}u;\nconst BALL_SHADOWS: bool = {shadows};\nconst STATUE_BANDS: bool = {bands};\nconst MAX_BALLS: u32 = {MAX}u;\nconst AXIS_BINS: u32 = {}u;\nconst LIGHT_COUNT: u32 = {}u;\nconst SHADOW_BINS: u32 = {}u;\nconst CORE: f32 = {};\nconst STATUE_COUNT: u32 = {}u;\nconst CLOUD_COUNT: u32 = {}u;\nconst PI: f32 = {};\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-        segments::BINS,
-        lights::COUNT,
-        lights::BINS,
-        lights::CORE,
-        gallery::STATUES.len(),
-        CLOUDS.len(),
-        std::f32::consts::PI,
-        include_str!("court.wgsl"),
-        include_str!("../shared/segments.wgsl"),
-        include_str!("lights.wgsl"),
-        include_str!("balls.wgsl"),
-        include_str!("gallery.wgsl"),
-        include_str!("clouds.wgsl"),
-        include_str!("mirrors.wgsl"),
-        include_str!("panel.wgsl")
+        "const FLOOR_X: u32 = {FLOOR_X}u;\nconst FLOOR_Z: u32 = {FLOOR_Z}u;\nconst BALL_SHADOWS: bool = {shadows};\nconst STATUE_BANDS: bool = {bands};\nconst MAX_BALLS: u32 = {MAX}u;\nconst AXIS_BINS: u32 = {axis_bins}u;\nconst LIGHT_COUNT: u32 = {light_count}u;\nconst SHADOW_BINS: u32 = {shadow_bins}u;\nconst CORE: f32 = {core};\nconst STATUE_COUNT: u32 = {statue_count}u;\nconst CLOUD_COUNT: u32 = {cloud_count}u;\nconst PI: f32 = {pi};\n{geometry}\n{rooms}\n{transport}\n{segments}\n{lights}\n{balls}\n{gallery}\n{clouds}\n{mirrors}\n{panel}",
+        axis_bins = segments::BINS,
+        light_count = lights::COUNT,
+        shadow_bins = lights::BINS,
+        core = lights::CORE,
+        statue_count = gallery::STATUES.len(),
+        cloud_count = CLOUDS.len(),
+        pi = std::f32::consts::PI,
+        geometry = geometry_constants(),
+        rooms = include_str!("rooms.wgsl"),
+        transport = format!("{}\n{}", rayloom::TRANSPORT_WGSL, include_str!("court.wgsl")),
+        segments = include_str!("../shared/segments.wgsl"),
+        lights = include_str!("lights.wgsl"),
+        balls = include_str!("balls.wgsl"),
+        gallery = include_str!("gallery.wgsl"),
+        clouds = include_str!("clouds.wgsl"),
+        mirrors = include_str!("mirrors.wgsl"),
+        panel = include_str!("panel.wgsl")
     )
 }
 

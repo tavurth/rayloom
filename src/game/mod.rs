@@ -96,7 +96,12 @@ impl Game {
                 let delta = (b.p - self.player.eye).with_y(0.);
                 let along = delta.dot(forward);
                 let offset = delta.cross(forward).length();
-                (b.radius > 0. && b.p.y <= 1.45 && along > 0. && delta.length() < REACH && offset < b.radius + 0.35)
+                (b.radius > 0.
+                    && arena::can_interact(b.p, self.player.eye)
+                    && b.p.y <= 1.45
+                    && along > 0.
+                    && delta.length() < REACH
+                    && offset < b.radius + 0.35)
                     .then_some((i, along + 2. * offset))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -140,11 +145,11 @@ impl Game {
             KeyCode::KeyR if down => self.restart(false),
             KeyCode::KeyN if down => self.restart(true),
             KeyCode::KeyJ if down => {
-                let enter = self.player.eye.z < gallery::DOOR;
+                let enter = arena::room_index(self.player.eye) != arena::GALLERY;
                 self.player = Player::default();
                 if enter {
-                    self.player.eye.z = gallery::DOOR + 0.9;
-                    self.player.turn(std::f32::consts::PI, -0.43);
+                    self.player.eye = Vec3::new(gallery::DOOR + 0.9, self.player.eye.y, 0.);
+                    self.player.turn(std::f32::consts::FRAC_PI_2, -0.43);
                 }
             }
             KeyCode::KeyM if down => self.mirrors = !self.mirrors,
@@ -183,10 +188,10 @@ impl Game {
         self.ticks += 1;
         self.cooldown = (self.cooldown - STEP).max(0.);
         let statues = self.statues();
-        self.player.step(STEP, BOUNDS, statues);
-        let mut old_z = [0.; arena::MAX];
-        for (z, b) in old_z.iter_mut().zip(&self.balls) {
-            *z = b.p.z;
+        self.player.step(STEP, statues);
+        let mut old = [Vec3::ZERO; arena::MAX];
+        for (previous, b) in old.iter_mut().zip(&self.balls) {
+            *previous = b.p;
         }
         for b in self.balls.iter_mut().filter(|b| b.radius > 0.) {
             b.integrate(STEP);
@@ -199,14 +204,17 @@ impl Game {
                 continue;
             }
             for other in left.iter_mut().filter(|p| p.radius > 0.) {
-                b.collide(other);
+                if arena::can_interact(b.p, other.p) {
+                    b.collide(other);
+                }
             }
         }
-        for (b, z) in self.balls.iter_mut().zip(old_z) {
+        for (b, previous) in self.balls.iter_mut().zip(old) {
             if b.radius == 0. {
                 continue;
             }
             if matches!(b.finish, Finish::Gold)
+                && arena::room_index(b.p) == arena::COURT
                 && b.p.z - b.radius <= -BOUNDS.z
                 && b.p.x.abs() + b.radius <= GOAL
                 && b.p.y + b.radius <= BAR
@@ -215,7 +223,7 @@ impl Game {
                 b.v = Vec3::ZERO;
                 continue;
             }
-            b.contain(BOUNDS, STEP, z, statues);
+            b.contain(STEP, previous, statues);
         }
     }
 }

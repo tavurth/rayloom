@@ -34,6 +34,36 @@ fn packed_sky_patterns_preserve_coloured_relighting() {
 }
 
 #[test]
+fn fixed_sky_basis_relights_without_a_fresh_solve() {
+    let cloud = rayloom::sky::Cloud::new(8, rayloom::sky::CloudKind::Cumulus, 19);
+    let grid = Grid::new(cloud.side(), cloud.densities().iter().copied());
+    let solver = Solver::new(&grid, 26, Vec3::splat(0.992), 4);
+    let basis = rayloom::sky::SkyBasis::default();
+    let patterns: Vec<Vec<Vec3>> = (0..3)
+        .map(|channel| {
+            solver.incident(|direction| {
+                let weights = basis.evaluate(direction.to_array());
+                Vec3::splat(weights[channel])
+            })
+        })
+        .collect();
+    let response = solver.bake_basis(patterns.iter().cloned());
+    for weights in [
+        [Vec3::new(8., 7., 6.), Vec3::new(0.2, 0.4, 0.6), Vec3::ZERO],
+        [Vec3::ZERO, Vec3::new(0.3, 0.5, 0.7), Vec3::new(0.8, 0.9, 1.)],
+        [Vec3::ZERO; 3],
+    ] {
+        let input: Vec<Vec3> =
+            (0..26).map(|i| patterns.iter().zip(weights).map(|(pattern, weight)| pattern[i] * weight).sum()).collect();
+        let direct = solver.solve(&input);
+        let mixed = response.relight(&weights);
+        for (a, b) in direct.iter().zip(mixed) {
+            assert!(a.abs_diff_eq(b, 2e-6));
+        }
+    }
+}
+
+#[test]
 fn quadrature_is_normalized_and_balanced() {
     for n in [6, 14, 26] {
         let dirs = directions(n);

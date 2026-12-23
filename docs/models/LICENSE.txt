@@ -21,3 +21,12 @@ for scholarly journals and books. See the original terms above.
 
 Keep this notice with the data. The repository's MIT license covers the
 software and does not grant rights to this model or its images.
+
+Synthetic cumulonimbus | Rayloom contributors
+
+File: synthetic-dome.cloud (the established left-room asset name)
+Source: the deterministic CloudKind::Cumulonimbus preset in src/sky.rs. This is
+a procedural tower-and-anvil density field, not a derivative of the Stanford
+scan. The offline --bake-cloud command stores fixed pre-lit arena responses in
+the same sparse RGBA16F representation as the bunny volume. No external model
+data is used.

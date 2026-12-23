@@ -9,7 +9,7 @@ pub(crate) struct Court {
     pipeline: RenderPipeline,
     group: BindGroup,
     state: Buffer,
-    support: super::clouds::Support,
+    support: super::clouds::Supports,
 }
 
 impl Court {
@@ -18,19 +18,30 @@ impl Court {
     }
 
     pub(super) fn with_shader(device: &Device, queue: &Queue, format: TextureFormat, source: &str) -> Self {
-        let packed =
-            std::fs::read(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/models/stanford-bunny.cloud"))
-                .expect("missing Stanford Bunny cloud");
-        Self::build(device, queue, format, &packed, source)
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/models");
+        let packed = std::fs::read(root.join("stanford-bunny.cloud")).expect("missing Stanford Bunny cloud");
+        let dome = std::fs::read(root.join("synthetic-dome.cloud")).expect("missing synthetic dome cloud");
+        Self::build(device, queue, format, &packed, &dome, source)
     }
 
     #[cfg(test)]
     pub(crate) fn with_volume(device: &Device, queue: &Queue, format: TextureFormat, packed: &[u8]) -> Self {
-        Self::build(device, queue, format, packed, &shader())
+        let empty = vec![0; gallery::BYTES / 8];
+        Self::build(device, queue, format, packed, &empty, &shader())
     }
 
-    fn build(device: &Device, queue: &Queue, format: TextureFormat, packed: &[u8], source: &str) -> Self {
-        let (volume, support) = super::clouds::unpack(packed).expect("invalid cloud volume");
+    fn build(
+        device: &Device,
+        queue: &Queue,
+        format: TextureFormat,
+        packed: &[u8],
+        dome: &[u8],
+        source: &str,
+    ) -> Self {
+        let (mut volume, support) = super::clouds::unpack(packed).expect("invalid cloud volume");
+        let (dome_volume, dome_support) = super::clouds::unpack(dome).expect("invalid dome cloud volume");
+        volume.extend(dome_volume);
+        let support = [support, dome_support];
         let pipeline = screen::pipeline(device, format, source);
         let state = device.create_buffer(&BufferDescriptor {
             label: Some("arena state"),
@@ -66,8 +77,8 @@ impl Court {
         let cloud = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
-                label: Some("Cloud sky responses"),
-                size: Extent3d { width: edge, height: edge, depth_or_array_layers: edge },
+                label: Some("Cloud sky response atlas"),
+                size: Extent3d { width: edge, height: edge, depth_or_array_layers: 2 * edge },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D3,

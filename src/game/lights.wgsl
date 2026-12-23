@@ -13,17 +13,9 @@ fn chord(h: f32, lo: f32, hi: f32) -> f32 {
     return primitive(b,h)-primitive(a,h);
 }
 
-fn room_index(z: f32) -> u32 {
-    return u32(clamp(floor(0.5*(z/game.bounds.z+1.0)),0.0,2.0));
-}
-
 fn volume(o: vec3f, d: vec3f, limit: f32) -> vec3f {
     var light = vec3f(0.0);
-    let end = o.z+limit*d.z;
-    let per_room = LIGHT_COUNT/3u;
-    let first = room_index(min(o.z,end))*per_room;
-    let last = (room_index(max(o.z,end))+1u)*per_room;
-    for(var i=first; i<last; i++){
+    for(var i=0u; i<LIGHT_COUNT; i++){
         let orb = game.lights[i];
         let v = orb.centre.xyz-o;
         let r = orb.centre.w;
@@ -43,14 +35,7 @@ fn volume(o: vec3f, d: vec3f, limit: f32) -> vec3f {
 }
 
 fn blocked(p: vec3f, end: vec3f) -> bool {
-    for (var i=0; i<2; i++) {
-        let z = f32(1+2*i)*game.bounds.z;
-        if (z-p.z)*(z-end.z)<0.0 {
-            let q = mix(p.xy,end.xy,(z-p.z)/(end.z-p.z));
-            if abs(q.x)>=game.bounds.w || q.y>=game.status.x { return true; }
-        }
-    }
-    return false;
+    return segment_blocked(p,end);
 }
 
 // Two projected masks per light. The same cell covers receivers at any
@@ -70,8 +55,7 @@ fn visibility(p: vec3f, i: u32, v: vec3f, dist2: f32, skip: u32) -> vec3f {
     if !BALL_SHADOWS { return vec3f(1); }
     let orb = game.lights[i];
     let core = orb.centre.w*CORE;
-    if dist2<1e-8 || min(p.y,orb.centre.y-core)>game.mirrors.y ||
-       min(p.z,orb.centre.z-core)>game.viewport.z { return vec3f(1); }
+    if dist2<1e-8 || min(p.y,orb.centre.y-core)>game.mirrors.y { return vec3f(1); }
     var through = vec3f(1);
     for(var base=0u; base<u32(game.status.z); base+=128u) {
         var mask = shadow_mask(i,-v,base/128u);

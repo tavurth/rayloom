@@ -49,7 +49,7 @@ function setup(mode,{touch=false,dpr=1}={}) {
     addEventListener:noop, createTexture:() => ({createView:noop}), createSampler:noop, createShaderModule:noop, createBuffer:noop, createBindGroup:noop,
     createRenderPipelineAsync:async () => ({getBindGroupLayout:noop}),
     queue:{
-      writeTexture({mipLevel},data,layout,size) {
+      writeTexture({mipLevel,origin},data,layout,size) {
         if (mipLevel !== undefined) {
           const side = 256 >> mipLevel;
           assert.equal(data.length,side*side);
@@ -62,6 +62,7 @@ function setup(mode,{touch=false,dpr=1}={}) {
           assert.equal(data.length,8*128**3);
           assert.deepEqual([...size],[128,128,128]);
           state.cloud = true;
+          (state.cloudLayers ??= []).push(origin?.[2] ?? 0);
           return;
         }
         assert.equal(data.length,3*128**3);
@@ -94,7 +95,8 @@ function setup(mode,{touch=false,dpr=1}={}) {
     location:{protocol:mode === 'local' ? 'file:' : 'https:'},
     document,
     navigator:{gpu:mode === 'unsupported' ? null : gpu},
-    fetch:async name => {
+    fetch:async (name,options) => {
+      assert.equal(options?.cache,'no-store');
       state.requests++;
       state.files.push(name);
       return {ok:true,arrayBuffer:async () => read(name)};
@@ -123,15 +125,16 @@ const reduced = setup('reduced');
 await reduced.visible(true);
 assert.equal(reduced.requests,0);
 await reduced.elements.launch.onclick({pointerType:'touch'});
-assert.equal(reduced.requests,5);
+assert.equal(reduced.requests,6);
 assert.ok(reduced.cloud);
-assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud','models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf']);
+assert.deepEqual(reduced.cloudLayers,[0,128]);
+assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud','models/synthetic-dome.cloud','models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf']);
 assert.ok(!reduced.document.pointerLockElement);
 
 const denied = setup('denied');
 const preview = denied.visible(true);
 await Promise.all([preview,denied.elements.launch.onclick()]);
-assert.equal(denied.requests,5);
+assert.equal(denied.requests,6);
 assert.ok(denied.elements.cover.hidden && !denied.document.pointerLockElement);
 denied.tick(10);
 const drag = {pointerId:2,button:0,clientX:30,clientY:30};
@@ -186,10 +189,10 @@ assert.equal(mobile.elements.texture.textContent,'Texture off');
 assert.equal(mobile.elements.subject.textContent,'Marcus');
 assert.equal(mobile.frame.at(-1),4);
 assert.equal(mobile.elements.secondary.textContent,'Secondary 4');
-assert.ok(mobile.frame[2] > 27 && mobile.frame[6] > 0);
+assert.ok(mobile.frame[0] > 8 && mobile.frame[6] > 0);
 mobile.elements.gallery.onclick(tap);
 mobile.tick(80);
-assert.ok(mobile.frame[2] < 9);
+assert.ok(mobile.frame[0] < 8 && mobile.frame[2] < 9);
 
 const lowDpr = setup('reduced',{touch:true,dpr:1});
 await lowDpr.visible(true);
@@ -253,7 +256,7 @@ assert.equal(cadence.textContent,'');
 state.elements['close-game'].onclick();
 assert.ok(!cover.hidden && !state.elements.player.hidden && state.elements.player.inert);
 await launch.onclick();
-assert.equal(state.requests,5);
+assert.equal(state.requests,6);
 state.lose('simulated device loss');
 await new Promise(resolve => setImmediate(resolve));
 assert.ok(!fallback.hidden && !cover.hidden && state.elements.player.hidden);

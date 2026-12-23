@@ -55,7 +55,7 @@ impl Player {
         self.horizontal() * self.pitch.cos() + Vec3::Y * self.pitch.sin()
     }
 
-    pub fn step(&mut self, dt: f32, bounds: Vec3, statues: &[super::gallery::Statue]) {
+    pub fn step(&mut self, dt: f32, statues: &[super::gallery::Statue]) {
         let [up, left, down, right] = self.input.look.map(|v| u8::from(v) as f32);
         self.turn((right - left) * dt * 2., (down - up) * dt * 1.6);
         let [w, a, s, d] = self.input.movement.map(|v| u8::from(v) as f32);
@@ -63,14 +63,13 @@ impl Player {
         let movement = forward * (w - s) + forward.cross(Vec3::Y) * (d - a);
         let speed = if self.input.sprint { 7.2 } else { 4.6 };
         self.velocity = self.velocity.lerp(movement.normalize_or_zero() * speed, 1. - (-20. * dt).exp());
-        let limit = bounds - Vec3::splat(Self::RADIUS);
-        let old_z = self.eye.z;
-        self.eye = (self.eye + self.velocity * dt).clamp(-limit, limit.with_z(super::gallery::BACK - Self::RADIUS));
-        self.eye += super::arena::partition(self.eye, Self::RADIUS, old_z);
-        if self.eye.z > super::gallery::DOOR {
+        let old = self.eye;
+        self.eye = super::arena::constrain(self.eye + self.velocity * dt, old, Self::RADIUS);
+        if super::arena::room_index(self.eye) == super::arena::GALLERY {
             for y in [Self::RADIUS, 0.75, 1.18, self.eye.y] {
                 self.eye += super::gallery::contact(self.eye.with_y(y), Self::RADIUS, true, statues);
             }
+            self.eye = super::arena::constrain(self.eye, old, Self::RADIUS);
         }
     }
 }

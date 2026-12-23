@@ -42,7 +42,7 @@ This leaves the site PDF, website and citation metadata unchanged.
 ## Refresh the web game
 
 The checked-in Wasm module includes the arena simulation and shader text.
-Keep all three distance fields, the sparse cloud volume and their notices in `docs/models/` with the deployment.
+Keep all three distance fields, both sparse cloud volumes (`stanford-bunny.cloud` and `synthetic-dome.cloud`) and their notices in `docs/models/` with the deployment.
 The repository README explains how to regenerate them. After changing the game, shader or web adapter, run the following commands
 from the repository root. Rustup installs the target once.
 
@@ -60,7 +60,8 @@ comparison. The arena previews behind the title while the header is visible.
 **Play arena** takes control of the same game. With reduced motion enabled,
 the site waits for Play before loading WebAssembly. The adapter
 in `web/lib.rs` shares the desktop simulation, shader source and uniforms.
-`docs/arena.js` handles WebGPU presentation, input and fullscreen.
+`docs/arena.js` handles WebGPU presentation, input and fullscreen. It decodes
+both cloud files and uploads them as separate layers of one 3D texture.
 The live slider reads its initial value and upper bound from Rust.
 The browser averages animation frame intervals over half a second of
 active play. It requests no GPU timestamp features. The Node tests use
@@ -184,8 +185,11 @@ target/release/examples/bake_bunny target/rayloom/bun_zipper.ply target/rayloom/
 | Mirror timing | `mirror_cost` | Fixed pose, nine samples after two warmups per setting |
 
 The isolated cloud measurements use the denser experimental field. The game ships
-a separate, more translucent bake. Run `cargo run --locked --release --features gpu -- --bake-cloud docs/models`
-to regenerate it. Rebuilding the site or starting the game does not run this bake.
+a separate, more translucent bunny bake and a deterministic synthetic cumulonimbus bake
+(stored as `synthetic-dome.cloud` for the left room).
+Run `cargo run --locked --release --features gpu -- --bake-cloud docs/models`
+to regenerate both. Rebuilding the site or starting the game does not run this bake.
+The browser uploads the two volumes as layers of one 32 MiB RGBA16F atlas.
 The original mirror, gallery and finish tables predate the clouds.
 
 Run `cargo test --locked --release --features gpu viewer_frames -- --ignored --nocapture`

@@ -1,5 +1,4 @@
 //! Signed distance volumes, instanced for both collision and rendering.
-use super::BOUNDS;
 use glam::Vec3;
 
 pub(crate) const SIZE: usize = 128;
@@ -47,8 +46,9 @@ impl Bounds {
     }
 }
 
-pub(super) const DOOR: f32 = 3. * BOUNDS.z;
-pub(super) const BACK: f32 = 5. * BOUNDS.z;
+// The former third room is now attached to the court's right wall. `z` in
+// the layout below remains the distance from its entrance, now along +X.
+pub(super) const DOOR: f32 = super::arena::GALLERY_DOOR;
 
 // Keep Stanford's separately licensed data outside the executables.
 thread_local! {
@@ -119,8 +119,16 @@ pub(super) enum Finish {
 use Finish::*;
 
 const fn statue(x: f32, z: f32, size: f32, yaw: f32, finish: Finish) -> Statue {
+    // Rotate the complete old gallery +90 degrees around Y: old (x, DOOR+z)
+    // becomes (DOOR+z, -x), and its entrance-relative orientation follows.
     // The scan spans 118 of the 128 texels vertically. Seat the feet just below the floor.
-    Statue { model: 0, centre: Vec3::new(x, size * 0.45, DOOR + z), size, yaw, finish }
+    Statue {
+        model: 0,
+        centre: Vec3::new(DOOR + z, size * 0.45, -x),
+        size,
+        yaw: yaw + std::f32::consts::FRAC_PI_2,
+        finish,
+    }
 }
 
 pub(super) const STATUES: [Statue; 7] = [
@@ -161,7 +169,7 @@ fn distance(field: &[u8], local: Vec3) -> f32 {
 }
 
 pub(super) fn contact(p: Vec3, radius: f32, horizontal: bool, statues: &[Statue]) -> Vec3 {
-    if p.z < DOOR {
+    if super::arena::room_index(p) != super::arena::GALLERY {
         return Vec3::ZERO;
     }
     let models = bounds();

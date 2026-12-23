@@ -1,20 +1,39 @@
 use super::*;
 
 #[test]
+fn arena_shader_is_valid_wgsl() {
+    use wgpu::naga::{front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
+    let source = format!("{}\n{}", include_str!("../gpu/screen.wgsl"), frame::shader());
+    let module = wgsl::parse_str(&source).unwrap();
+    Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module).unwrap();
+}
+
+#[test]
 fn players_can_cross_cloud_centres() {
     for cloud in &clouds::CLOUDS {
         let mut game = Game::with_balls(3);
-        let z = cloud.centre.z;
-        game.player.eye.x = cloud.centre.x;
-        game.player.eye.z = z - cloud.size * 0.5;
-        game.key(KeyCode::KeyS, true);
-        for _ in 0..120 {
+        let room = arena::room_index(cloud.centre);
+        let (direction, yaw) = match room {
+            arena::COURT | arena::MIRRORS => (Vec3::Z, std::f32::consts::PI),
+            arena::GALLERY => (Vec3::X, std::f32::consts::FRAC_PI_2),
+            arena::DOME => (Vec3::NEG_X, -std::f32::consts::FRAC_PI_2),
+            _ => unreachable!(),
+        };
+        game.player.eye = cloud.centre - direction * (cloud.size * 0.5 + 0.75);
+        game.player.eye.y = 1.58;
+        game.player.turn(yaw, 0.);
+        game.key(KeyCode::KeyW, true);
+        for _ in 0..600 {
             game.step();
-            if game.player.eye.z >= z + 0.5 * cloud.size {
+            if (game.player.eye - cloud.centre).dot(direction) >= cloud.size * 0.5 {
                 break;
             }
         }
-        assert!(game.player.eye.z >= z + 0.5 * cloud.size, "blocked at {:?}", cloud.centre);
+        assert!(
+            (game.player.eye - cloud.centre).dot(direction) >= cloud.size * 0.5,
+            "blocked at {:?} in room {room}",
+            cloud.centre
+        );
     }
 }
 
@@ -88,7 +107,13 @@ fn kick_keeps_the_rest_of_the_court_in_bounds() {
     for _ in 0..600 {
         game.step();
         for b in game.balls.iter().filter(|b| b.radius > 0.) {
-            assert!(b.p.y >= b.radius && inside_room(b));
+            assert!(
+                b.p.y >= b.radius && inside_room(b),
+                "ball at {:?}, room {}, radius {}",
+                b.p,
+                arena::room_index(b.p),
+                b.radius
+            );
         }
     }
 }
@@ -122,8 +147,7 @@ fn slider_respects_scale_targets_and_drag_release() {
 }
 
 fn inside_room(b: &Ball) -> bool {
-    let offset = ((b.p.z + BOUNDS.z) / (2. * BOUNDS.z)).floor().clamp(0., 2.) * 2. * BOUNDS.z;
-    (b.p - Vec3::Z * offset).abs().cmple(BOUNDS - Vec3::splat(b.radius)).all()
+    arena::inside_room(b.p, b.radius)
 }
 
 #[test]
@@ -139,13 +163,36 @@ fn mirror_room_door_passes_players_and_balls_but_the_wall_stops_both() {
         let mut b = Ball::new(x, BOUNDS.z - 0.5, 0.42, Finish::Gold);
         b.v = Vec3::Z * 8.;
         for _ in 0..30 {
-            let z = b.p.z;
+            let old = b.p;
             b.integrate(STEP);
-            b.contain(BOUNDS, STEP, z, &gallery::STATUES);
+            b.contain(STEP, old, &gallery::STATUES);
         }
         assert_eq!(b.p.z > BOUNDS.z, pass);
         assert_eq!(b.v.z > 0., pass);
     }
+}
+
+#[test]
+fn side_portals_are_open_and_the_old_rear_gallery_door_is_sealed() {
+    let radius = Player::RADIUS;
+    let eye = |x, z| Vec3::new(x, 1.58, z);
+    let right = arena::constrain(eye(8.2, 0.), eye(7.5, 0.), radius);
+    assert_eq!(arena::room_index(right), arena::GALLERY);
+    let left = arena::constrain(eye(-8.2, 0.), eye(-7.5, 0.), radius);
+    assert_eq!(arena::room_index(left), arena::DOME);
+    let solid = arena::constrain(eye(8.2, 4.), eye(7.5, 4.), radius);
+    assert!((solid.x - (BOUNDS.x - radius)).abs() < 0.0001);
+    let lintel = arena::constrain(Vec3::new(8.2, 3., 0.), Vec3::new(7.5, 3., 0.), radius);
+    assert!((lintel.x - (BOUNDS.x - radius)).abs() < 0.0001);
+    let sealed = arena::constrain(Vec3::new(0., 1.58, 27.2), Vec3::new(0., 1.58, 26.5), radius);
+    assert!((sealed.z - (arena::MIRROR_BACK - radius)).abs() < 0.0001);
+    assert_eq!(arena::room_index(sealed), arena::MIRRORS);
+    assert!(!arena::can_interact(eye(7.5, 4.), eye(8.5, 4.)));
+    assert!(arena::can_interact(eye(7.5, 0.), eye(8.5, 0.)));
+    assert!(!arena::can_interact(eye(17., 0.), eye(-17., 0.)));
+    assert!(gallery::STATUES.iter().all(|statue| arena::room_index(statue.centre) == arena::GALLERY));
+    assert!(clouds::CLOUDS[3..5].iter().all(|cloud| arena::room_index(cloud.centre) == arena::GALLERY));
+    assert_eq!(clouds::CLOUDS[5].layer, 1.);
 }
 
 #[test]
@@ -193,38 +240,40 @@ fn statue_bound_includes_the_trilinear_surface() {
 #[test]
 fn gallery_door_and_statues_block_players_and_balls() {
     let mut game = Game::with_balls(3);
-    game.player.eye.z = gallery::DOOR - 1.;
-    game.key(KeyCode::KeyS, true);
+    game.player.eye.x = gallery::DOOR - 1.;
+    game.player.eye.z = 0.;
+    game.key(KeyCode::KeyD, true);
     for _ in 0..60 {
         game.step();
     }
-    assert!(game.player.eye.z > gallery::DOOR);
-    for (x, passes) in [(0., true), (GOAL + 0.5, false)] {
-        let mut ball = Ball::new(x, gallery::DOOR - 0.55, 0.42, Finish::Gold);
-        ball.v = Vec3::Z * 8.;
+    assert!(game.player.eye.x > gallery::DOOR);
+    for (z, passes) in [(0., true), (GOAL + 0.5, false)] {
+        let mut ball = Ball::new(gallery::DOOR - 0.55, z, 0.42, Finish::Gold);
+        ball.v = Vec3::X * 8.;
         for _ in 0..24 {
-            let old = ball.p.z;
+            let old = ball.p;
             ball.integrate(STEP);
-            ball.contain(BOUNDS, STEP, old, &gallery::STATUES);
+            ball.contain(STEP, old, &gallery::STATUES);
         }
-        assert_eq!(ball.p.z > gallery::DOOR, passes);
+        assert_eq!(ball.p.x > gallery::DOOR, passes, "z {z}, ball {:?}, velocity {:?}", ball.p, ball.v);
+        assert_eq!(ball.v.x > 0., passes, "z {z}, ball {:?}, velocity {:?}", ball.p, ball.v);
     }
-    let mut ball = Ball::new(0., gallery::DOOR + 4., 0.42, Finish::Gold);
-    ball.v = Vec3::Z * 16.;
+    let mut ball = Ball::new(gallery::DOOR + 4., 0., 0.42, Finish::Gold);
+    ball.v = Vec3::X * 16.;
     for _ in 0..60 {
-        let old = ball.p.z;
+        let old = ball.p;
         ball.integrate(STEP);
-        ball.contain(BOUNDS, STEP, old, &gallery::STATUES);
+        ball.contain(STEP, old, &gallery::STATUES);
     }
-    assert!(ball.v.z < 0., "ball should rebound off the centre statue");
+    assert!(ball.v.x < 0., "ball should rebound off the centre statue");
     for _ in 0..210 {
         game.step();
     }
-    assert!(game.player.eye.z < gallery::DOOR + 10.);
+    assert!(game.player.eye.x < gallery::DOOR + 10.);
     game.key(KeyCode::KeyJ, true);
     assert_eq!(game.player.eye, Player::default().eye);
     game.key(KeyCode::KeyJ, true);
-    assert!(game.player.eye.z > gallery::DOOR);
+    assert!(game.player.eye.x > gallery::DOOR);
 }
 
 #[test]
@@ -334,7 +383,8 @@ fn paired_draws(control: &str) -> impl Fn(&Game, &str) {
 #[test]
 #[ignore = "requires a GPU, compares bounded and full distance-field marches"]
 fn band_cost() {
-    let compare = paired_draws(&frame::shader_options(true, false));
+    let options = frame::shader_options(true, false);
+    let compare = paired_draws(&options);
     let mut game = Game::default();
     game.textured = false;
     for pose in ["court", "gallery", "glass"] {
@@ -355,7 +405,8 @@ fn band_cost() {
 #[test]
 #[ignore = "requires a GPU, compares shadow shading with identical uniform preparation"]
 fn shadow_cost() {
-    let compare = paired_draws(&frame::shader_options(false, true));
+    let options = frame::shader_options(false, true);
+    let compare = paired_draws(&options);
     for count in [96, 256] {
         let mut game = Game::with_balls(count);
         game.bounces = 6;
@@ -513,9 +564,8 @@ fn floating_lights_move_with_play_and_replay_from_the_seed() {
     for seed in 0..8 {
         for t in (0..7200).step_by(41) {
             for (i, (p, r, _)) in lights::sample(seed, t).into_iter().enumerate() {
-                let z = (i / (lights::COUNT / 3)) as f32 * 2. * BOUNDS.z;
-                assert!(p.x.abs() + r <= BOUNDS.x && (p.z - z).abs() + r <= BOUNDS.z);
-                assert!(p.y >= r && p.y + r <= BOUNDS.y);
+                let room = arena::ROOMS[i / (lights::COUNT / 3)];
+                assert!((p - room.centre).abs().cmple(room.half - Vec3::splat(r)).all());
             }
         }
     }

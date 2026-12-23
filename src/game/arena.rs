@@ -11,6 +11,153 @@ pub(super) const MIN: usize = 3;
 pub(super) const MAX: usize = 256;
 pub(super) const DEFAULT: usize = 96;
 
+pub(super) const COURT: usize = 0;
+pub(super) const MIRRORS: usize = 1;
+pub(super) const GALLERY: usize = 2;
+pub(super) const DOME: usize = 3;
+
+#[derive(Clone, Copy)]
+pub(super) struct Room {
+    pub centre: Vec3,
+    pub half: Vec3,
+}
+
+pub(super) const MIRROR_DOOR: f32 = BOUNDS.z;
+pub(super) const MIRROR_BACK: f32 = 3. * BOUNDS.z;
+pub(super) const GALLERY_DOOR: f32 = BOUNDS.x;
+pub(super) const GALLERY_BACK: f32 = BOUNDS.x + 2. * BOUNDS.z;
+pub(super) const DOME_DOOR: f32 = -BOUNDS.x;
+pub(super) const DOME_BACK: f32 = -GALLERY_BACK;
+
+// The court and rear room retain their original coordinates. The side rooms
+// are the same 18 m long, rotated a quarter turn around the court.
+pub(super) const ROOMS: [Room; 4] = [
+    Room { centre: Vec3::new(0., BOUNDS.y * 0.5, 0.), half: Vec3::new(BOUNDS.x, BOUNDS.y * 0.5, BOUNDS.z) },
+    Room {
+        centre: Vec3::new(0., BOUNDS.y * 0.5, 2. * BOUNDS.z),
+        half: Vec3::new(BOUNDS.x, BOUNDS.y * 0.5, BOUNDS.z),
+    },
+    Room {
+        centre: Vec3::new((GALLERY_DOOR + GALLERY_BACK) * 0.5, BOUNDS.y * 0.5, 0.),
+        half: Vec3::new((GALLERY_BACK - GALLERY_DOOR) * 0.5, BOUNDS.y * 0.5, BOUNDS.z),
+    },
+    Room {
+        centre: Vec3::new((DOME_DOOR + DOME_BACK) * 0.5, BOUNDS.y * 0.5, 0.),
+        half: Vec3::new((DOME_DOOR - DOME_BACK) * 0.5, BOUNDS.y * 0.5, BOUNDS.z),
+    },
+];
+pub(super) const WORLD_MIN: Vec3 = Vec3::new(DOME_BACK, 0., -BOUNDS.z);
+pub(super) const WORLD_MAX: Vec3 = Vec3::new(GALLERY_BACK, BOUNDS.y, MIRROR_BACK);
+
+pub(super) fn room_index(p: Vec3) -> usize {
+    if p.z > MIRROR_DOOR && p.z <= MIRROR_BACK && p.x.abs() <= BOUNDS.x {
+        MIRRORS
+    } else if p.x > GALLERY_DOOR && p.x <= GALLERY_BACK && p.z.abs() <= BOUNDS.z {
+        GALLERY
+    } else if p.x < DOME_DOOR && p.x >= DOME_BACK && p.z.abs() <= BOUNDS.z {
+        DOME
+    } else {
+        COURT
+    }
+}
+
+#[cfg(test)]
+pub(super) fn inside_room(p: Vec3, radius: f32) -> bool {
+    let room = ROOMS[room_index(p)];
+    (p - room.centre).abs().cmple(room.half - Vec3::splat(radius)).all()
+}
+
+// Face axes are X=0, Y=1 and Z=2; positive is the outward direction.
+fn connection(room: usize, axis: usize, positive: bool) -> Option<usize> {
+    match (room, axis, positive) {
+        (COURT, 2, true) => Some(MIRRORS),
+        (COURT, 0, true) => Some(GALLERY),
+        (COURT, 0, false) => Some(DOME),
+        (MIRRORS, 2, false) => Some(COURT),
+        (GALLERY, 0, false) => Some(COURT),
+        (DOME, 0, true) => Some(COURT),
+        _ => None,
+    }
+}
+
+// Objects in different rooms can interact only through their shared open
+// doorway. Distance and radius checks still happen in the caller.
+pub(super) fn can_interact(a: Vec3, b: Vec3) -> bool {
+    let first = room_index(a);
+    let second = room_index(b);
+    if first == second {
+        return true;
+    }
+    let (room, other, axis, positive) = match (first, second) {
+        (COURT, MIRRORS) => (COURT, MIRRORS, 2, true),
+        (MIRRORS, COURT) => (MIRRORS, COURT, 2, false),
+        (COURT, GALLERY) => (COURT, GALLERY, 0, true),
+        (GALLERY, COURT) => (GALLERY, COURT, 0, false),
+        (COURT, DOME) => (COURT, DOME, 0, false),
+        (DOME, COURT) => (DOME, COURT, 0, true),
+        _ => return false,
+    };
+    if connection(room, axis, positive) != Some(other) {
+        return false;
+    }
+    let bounds = ROOMS[room];
+    let offset = if axis == 0 { bounds.centre.z } else { bounds.centre.x };
+    let fits = |p: Vec3| {
+        let along = if axis == 0 { p.z } else { p.x };
+        (along - offset).abs() <= GOAL && p.y >= 0. && p.y <= BAR
+    };
+    fits(a) && fits(b)
+}
+
+// Constrain a circle/sphere to the union of the four rooms. The previous
+// position selects the side of a doorway, including grazing jamb and lintel
+// hits, while open connections permit movement into the adjacent room.
+pub(super) fn constrain(mut p: Vec3, old: Vec3, radius: f32) -> Vec3 {
+    let mut room = room_index(old);
+    let mut previous = old;
+    for _ in 0..=ROOMS.len() {
+        let bounds = ROOMS[room];
+        let mut crossed = None;
+        for axis in 0..3 {
+            for positive in [false, true] {
+                let direction = if positive { 1. } else { -1. };
+                let wall = bounds.centre[axis] + direction * bounds.half[axis];
+                let outside = (p[axis] - wall) * direction;
+                if outside < -radius {
+                    continue;
+                }
+                let Some(next) = connection(room, axis, positive) else {
+                    p[axis] = wall - direction * radius;
+                    continue;
+                };
+                let delta = p[axis] - previous[axis];
+                let t = if delta.abs() > 1e-8 { (wall - previous[axis]) / delta } else { 0. };
+                let q = previous + (p - previous) * t.clamp(0., 1.);
+                let along = if axis == 0 { q.z } else { q.x };
+                let fits = along.abs() + radius <= GOAL && q.y >= 0. && q.y + radius <= BAR;
+                if fits {
+                    if outside > 0. {
+                        crossed = Some((next, q));
+                        break;
+                    }
+                } else {
+                    p[axis] = wall - direction * radius;
+                }
+            }
+            if crossed.is_some() {
+                break;
+            }
+        }
+        if let Some((next, q)) = crossed {
+            room = next;
+            previous = q;
+            continue;
+        }
+        return p;
+    }
+    p
+}
+
 const GOLD_RADIUS: f32 = 0.46;
 
 fn opening() -> [Ball; 24] {
@@ -49,6 +196,18 @@ fn opening() -> [Ball; 24] {
     ]
 }
 
+// Local room coordinates have `across` on the entrance wall and `along`
+// pointing into the room. Side rooms use the same quarter-turn as their contents.
+pub(super) fn room_point(room: usize, across: f32, along: f32, y: f32) -> Vec3 {
+    let centre = ROOMS[room].centre;
+    match room {
+        COURT | MIRRORS => Vec3::new(across, y, centre.z + along),
+        GALLERY => Vec3::new(centre.x + along, y, -across),
+        DOME => Vec3::new(centre.x - along, y, across),
+        _ => unreachable!(),
+    }
+}
+
 // Derive every additional ball from its own slot so sliding up and down
 // recreates the same layout without moving any existing balls.
 fn extra(placed: &[Ball], eye: Vec3, seed: u32) -> Ball {
@@ -67,27 +226,31 @@ fn extra(placed: &[Ball], eye: Vec3, seed: u32) -> Ball {
     let radius = 0.24 + 0.39 * rng.next();
     let fits = |b: &Ball| {
         // Leave the opening shot clear even when the court is crowded.
-        (b.p.z > BOUNDS.z || b.p.x.abs() > b.radius + GOLD_RADIUS + 0.04)
+        (room_index(b.p) != COURT || b.p.x.abs() > b.radius + GOLD_RADIUS + 0.04)
             && (b.p - eye).with_y(0.).length() > b.radius + 0.48
             && placed.iter().all(|a| a.radius == 0. || a.p.distance(b.p) > a.radius + b.radius + 0.04)
     };
     for _ in 0..96 {
-        let x = (2. * rng.next() - 1.) * (BOUNDS.x - radius - 0.08);
-        let z = (2. * rng.next() - 1.) * (BOUNDS.z - radius - 0.08);
-        let room_offset = if placed.len() % 3 == 0 { 2. * BOUNDS.z } else { 0. };
-        let b = Ball::new(x, room_offset + z, radius, finish);
+        let room = placed.len() % ROOMS.len();
+        let across_half = if room == COURT || room == MIRRORS { BOUNDS.x } else { BOUNDS.z };
+        let across = (2. * rng.next() - 1.) * (across_half - radius - 0.08);
+        let along = (2. * rng.next() - 1.) * (BOUNDS.z - radius - 0.08);
+        let mut b = Ball::new(0., 0., radius, finish);
+        b.p = room_point(room, across, along, radius);
         if fits(&b) {
             return b;
         }
     }
     // A crowded floor still has room above it. Drop a small ball into play.
-    for y in 1..=6 {
-        for z in -8..=8 {
-            for x in -7..=7 {
-                let mut b = Ball::new(x as f32, z as f32, 0.24, finish);
-                b.p.y = y as f32;
-                if fits(&b) {
-                    return b;
+    for room in 0..ROOMS.len() {
+        for y in 1..=6 {
+            for along in -8..=8 {
+                for across in -7..=7 {
+                    let mut b = Ball::new(0., 0., 0.24, finish);
+                    b.p = room_point(room, across as f32, along as f32, y as f32);
+                    if fits(&b) {
+                        return b;
+                    }
                 }
             }
         }
@@ -120,25 +283,4 @@ pub(super) fn balls(count: usize, seed: u32) -> Vec<Ball> {
     let mut balls = opening()[..MIN].to_vec();
     resize(&mut balls, count, super::Player::default().eye, seed);
     balls
-}
-
-// Resolve the nearer partition from the previous side of the doorway,
-// including grazing hits on the jambs and the lintel.
-pub(super) fn partition(p: Vec3, radius: f32, old_z: f32) -> Vec3 {
-    let wall = if old_z < 2. * BOUNDS.z { BOUNDS.z } else { super::gallery::DOOR };
-    let side = if old_z <= wall { -1. } else { 1. };
-    let depth = (p.z - wall) * side;
-    if depth >= radius {
-        return Vec3::ZERO;
-    }
-    let opening = (GOAL - p.x.abs()).min(BAR - p.y);
-    if opening >= radius {
-        return Vec3::ZERO;
-    }
-    if opening <= 0. || depth < 0. {
-        return Vec3::Z * (side * (radius - depth));
-    }
-    let lateral = if GOAL - p.x.abs() < BAR - p.y { -Vec3::X * p.x.signum() } else { -Vec3::Y };
-    let delta = lateral * opening + Vec3::Z * (side * depth);
-    delta.normalize_or_zero() * (radius - delta.length()).max(0.)
 }

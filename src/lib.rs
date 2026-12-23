@@ -5,11 +5,15 @@
 pub mod diffuse;
 mod endpoints;
 pub use endpoints::EndpointMasks;
+pub mod sky;
+pub mod volume;
 
 use std::ops::{Add, Mul};
 
-/// Binding-free WGSL functions for two independent lighting responses
-/// (`rayloom_pair`) and front-to-back composition (`rayloom_over`).
+/// Binding-free WGSL functions for independent lighting responses
+/// (`rayloom_pair`), front-to-back composition (`rayloom_over`), pre-lit
+/// volume integration (`rayloom_volume_accumulate`), and scalar transmittance
+/// (`rayloom_volume_transmittance`).
 pub const TRANSPORT_WGSL: &str = include_str!("transport.wgsl");
 
 /// Evaluate one interval with an integrated source and remaining transmission.

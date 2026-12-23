@@ -17,11 +17,12 @@ pub(super) fn sample(seed: u32, ticks: u64) -> [(Vec3, f32, Vec3); COUNT] {
             (phase + t * (base + 0.17 * f64::from(rng.next()))).sin() as f32
         };
         let side = (i % COLORS.len()) as f32 - 1.;
-        let room = (i / COLORS.len()) as f32 * 2. * BOUNDS.z;
-        let p = Vec3::new(
+        let room = i / COLORS.len();
+        let p = super::arena::room_point(
+            room,
             side * 3. + 3.3 * wave(0.29),
+            (BOUNDS.z - radius) * wave(0.22),
             BOUNDS.y * 0.5 + (BOUNDS.y * 0.5 - radius) * wave(0.51),
-            room + (BOUNDS.z - radius) * wave(0.22),
         );
         (p, radius, color)
     })

@@ -17,7 +17,7 @@ ALT = {
     "generated-2": "A thin upright slab in the central display",
     "cloud-gpu-strip": "A rabbit formed of white cloud, then seen from the side and lit by a warm evening sky",
     "cloud-court": "A white rabbit floats to the right of the goal among the balls",
-    "cloud-gallery": "Two translucent cloud rabbits in front of a cobalt statue and its reflections",
+    "cloud-gallery": "Recorded view of two translucent cloud rabbits in front of a cobalt statue and its reflections",
     "roman-orbit-streams": "Three views of Marcus Aurelius showing the effects of camera rotation and a change in lighting",
     "lights": "Jade and clear balls lit by orange and violet moving lights",
     "mirrors": "Six reflections in the mirror room",

@@ -48,6 +48,9 @@ impl Ball {
     }
 
     pub fn push(&mut self, player: &Player) {
+        if !super::arena::can_interact(self.p, player.eye) {
+            return;
+        }
         // Vertical capsule. The camera is inside its upper cap.
         let centre = player.eye.with_y(self.p.y.clamp(Player::RADIUS, player.eye.y));
         let delta = self.p - centre;
@@ -59,23 +62,14 @@ impl Ball {
         }
     }
 
-    pub fn contain(&mut self, bounds: Vec3, dt: f32, old_z: f32, statues: &[super::gallery::Statue]) {
-        let hi = bounds - Vec3::splat(self.radius);
-        let lo = (-hi).with_y(self.radius);
-        let hi = hi.with_z(super::gallery::BACK - self.radius);
-        let correction = super::arena::partition(self.p, self.radius, old_z)
-            + super::gallery::contact(self.p, self.radius, false, statues);
-        self.p += correction;
+    pub fn contain(&mut self, dt: f32, old: Vec3, statues: &[super::gallery::Statue]) {
+        let corrected = super::arena::constrain(self.p, old, self.radius);
+        let contacted = corrected + super::gallery::contact(corrected, self.radius, false, statues);
+        let corrected = super::arena::constrain(contacted, old, self.radius);
+        let correction = corrected - self.p;
+        self.p = corrected;
         let n = correction.normalize_or_zero();
         self.v -= 1.82 * self.v.dot(n).min(0.) * n;
-        for axis in 0..3 {
-            let q = self.p[axis].clamp(lo[axis], hi[axis]);
-            let excess = self.p[axis] - q;
-            self.p[axis] = q;
-            if excess * self.v[axis] > 0. {
-                self.v[axis] *= -0.82;
-            }
-        }
         if self.p.y == self.radius {
             if self.v.y < 0.45 {
                 self.v.y = 0.;

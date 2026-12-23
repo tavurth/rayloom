@@ -1,4 +1,5 @@
-// Analytic indoor court. All dimensions and ball transforms come from the simulation.
+// Analytic rooms around the opening court. Dimensions and object transforms
+// come from the simulation and the shared generated room map.
 struct Ball {
     centre: vec4f, // xyz, radius
     finish: vec4f, // tint, -2 glow, -1 gold, 0 metal, 1..2 glass IOR, 2.5 frost, 3 jade
@@ -9,7 +10,7 @@ struct Orb {
 }
 struct Cloud {
     centre: vec4f, // world centre and side length
-    pose: vec4f, // yaw cosine, sine, evening light fraction, unused
+    pose: vec4f, // yaw cosine, sine, evening light fraction, texture layer
 }
 struct Statue {
     centre: vec4f, // position, box width
@@ -28,13 +29,13 @@ struct Game {
     lights: array<Orb, LIGHT_COUNT>,
     statues: array<Statue, STATUE_COUNT>,
     clouds: array<Cloud, CLOUD_COUNT>,
-    support: array<vec4f, 5>,
+    support: array<vec4f, 10>,
     bands: array<vec4f, 12>,
     grids: array<vec4f, 2u*MASK_GROUPS>,
     bins: array<vec4u, 6u*AXIS_BINS*MASK_GROUPS>,
     floor_bins: array<vec4u, (FLOOR_X+FLOOR_Z)*MASK_GROUPS>,
     shadows: array<vec4u, LIGHT_COUNT*12u*SHADOW_BINS*MASK_GROUPS>,
-    viewport: vec4f, // pixel width, height, furthest ball Z, secondary mirror limit
+    viewport: vec4f, // pixel width, height, current room, secondary mirror limit
 }
 @group(0) @binding(0) var<uniform> game: Game;
 const AMBER = vec3f(1.0,0.38,0.045);
@@ -49,9 +50,8 @@ fn repeat_dist(x: f32, pitch: f32) -> f32 {
     return abs(fract(x/pitch+0.5)-0.5)*pitch;
 }
 
-fn deck(p: vec2f, aa: f32) -> vec3f {
-    let b = game.bounds.xz;
-    let edge = b - abs(p);
+fn deck(p: vec2f, half: vec2f, aa: f32) -> vec3f {
+    let edge = half - abs(p);
     // Staggered panels, two painted lanes and a centre circle.
     let column = floor(p.x*2.0);
     let grain = sin(52.0*p.x + 0.8*sin(p.y+column));
@@ -68,7 +68,7 @@ fn deck(p: vec2f, aa: f32) -> vec3f {
     color += vec3f(0.19,0.24,0.24)*line(circle,0.135,aa);
     let warm = select(AQUA, AMBER, p.y<0.0);
     color += warm*(0.12*line(zone+0.25,0.06,aa)+0.45*line(edge.x-0.37,0.026,aa));
-    let inset = vec2f(max(0.0,abs(p.x)-game.bounds.w),p.y+b.y);
+    let inset = vec2f(max(0.0,abs(p.x)-game.bounds.w),p.y+half.y);
     color += AMBER*0.5*exp(-length(inset)*1.23);
     color *= 0.69+0.31*smoothstep(0.0,1.1,lane);
     return color;
@@ -83,11 +83,13 @@ fn ceiling(p: vec2f, aa: f32) -> vec3f {
                 + AQUA*0.8*line(abs(p.x)-6.7,0.04,aa);
 }
 
-fn walls(p: vec3f, aa: f32) -> vec3f {
-    let side = abs(p.x) >= game.bounds.x-0.0002;
-    let x = select(p.x,p.z,side);
+fn walls(p: vec3f, local: vec3f, half: vec3f, room: u32, aa: f32) -> vec3f {
+    let face = point_face(p, room);
+    let axis = face / 2u;
+    let side = axis == 0u;
+    let x = select(local.x, local.z, side);
     let y = p.y;
-    let accent = select(AMBER,AQUA,select(p.z,p.x,side)>0.0);
+    let accent = select(AMBER, AQUA, x > 0.0);
     let frame = repeat_dist(x, 2.0);
     let seam = min(frame,repeat_dist(y,1.45));
     var color = vec3f(0.048,0.073,0.106)*(0.85+0.2*cos(x*PI));
@@ -110,11 +112,13 @@ fn walls(p: vec3f, aa: f32) -> vec3f {
         let slat = line(frame-0.26,0.055,aa)*line(y-1.84,1.17,aa);
         color += accent*0.38*slat;
         color += accent*0.17*line(abs(y-1.8)-0.53*fract(1.6*x),0.07,aa)*line(x,1.23,aa);
-    } else if p.z > 0.0 {
-        let frame_edge = max(abs(x)-game.bounds.w, y-game.status.x);
+    }
+    if connection(room, face) != NO_ROOM {
+        let frame_edge = max(abs(x)-DOOR_HALF_WIDTH, y-DOOR_HEIGHT);
         color += AQUA*(3.5*line(frame_edge,0.065,aa)+0.38*exp(-abs(frame_edge)*4.6));
-    } else if p.z < 0.0 {
-        let goal = max(abs(x)-game.bounds.w, y-game.status.x);
+    }
+    if room == COURT_ROOM && face == 4u {
+        let goal = max(abs(x)-DOOR_HALF_WIDTH, y-DOOR_HEIGHT);
         let net = min(repeat_dist(x+y,0.34),repeat_dist(x-y,0.34));
         if goal<0.0 {
             color = vec3f(0.009,0.013,0.023)+vec3f(0.07,0.055,0.043)*line(net,0.011,aa);
@@ -133,8 +137,12 @@ fn walls(p: vec3f, aa: f32) -> vec3f {
 }
 
 fn room(p: vec3f, aa: f32) -> vec3f {
-    if p.y<0.0002 { return deck(p.xz,aa)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS); }
-    if p.y>game.bounds.y-0.0002 { return ceiling(p.xz,aa)+spill(p,vec3f(0,-1,0),0.0,MAX_BALLS); }
-    let n = select(vec3f(0,0,-sign(p.z)),vec3f(-sign(p.x),0,0),abs(p.x)>=game.bounds.x-0.0002);
-    return walls(p,aa)+spill(p,n,0.0,MAX_BALLS);
+    let id = room_index(p);
+    let local = room_local(p, id);
+    let half = room_half(id);
+    if p.y<0.0002 { return deck(local.xz,half.xz,aa)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS); }
+    if p.y>2.0*half.y-0.0002 { return ceiling(local.xz,aa)+spill(p,vec3f(0,-1,0),0.0,MAX_BALLS); }
+    let face = point_face(p, id);
+    let n = -face_normal(face);
+    return walls(p,local,half,id,aa)+spill(p,n,0.0,MAX_BALLS);
 }

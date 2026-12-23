@@ -57,8 +57,9 @@ cargo test --locked --release
 cargo run --locked --release --features gpu -- --spin --shells
 ```
 
-Press **G** for the arena, **S** to back through the mirror doorway and
-**J** for the jade gallery. **Tab** opens the sliders. **N** shuffles the extra balls and lights.
+Press **G** for the arena, **S** for the rear mirror room, **A** for the left
+cumulonimbus and **D** or **J** for the right jade gallery. **Tab** opens the
+sliders. **N** shuffles the extra balls and lights.
 For a short CPU-only example try `cargo run --locked --release -- --glass target/rayloom 256 8`.
 Full benchmark settings take longer. The built-in scenes need no external models.
 
@@ -101,8 +102,9 @@ and four bounces. The canvas renders at up to 1.5 pixels per CSS pixel on
 these devices. Other browsers use the display pixel ratio and start with
 96 balls and six bounces. The live slider allows 1 to 64 bounces, and
 **Settings** allows 3 to 256 balls on either profile.
-Press **J** or tap **Rabbits** to visit the gallery and again to return to the court.
-**V** cycles through the rabbit, Marcus Aurelius and Selene. **T** toggles a cobalt
+Press **J** or tap **Rabbits** to visit the right-hand gallery and again to return
+to the court. **A** and **D** walk toward the left cumulonimbus and right gallery;
+**S** backs into the rear mirror room. **V** cycles through the rabbit, Marcus Aurelius and Selene. **T** toggles a cobalt
 pattern on the centrepiece. The same controls are buttons on touch screens.
 Keyboard input applies while the canvas is focused. The browser reports
 frame intervals measured with requestAnimationFrame. They include display
@@ -322,9 +324,10 @@ cargo test --locked --release --features gpu -- shared_interior --nocapture
 
 On the [web](https://tavurth.github.io/rayloom/), select **Play arena**.
 In the native viewer press **G**. Walk through the white rabbit to the
-right of the goal. Press **J** to visit four more in the gallery, or
-back up with **S** through the mirror room. Both players and balls pass
-through the clouds. Mirrors and glass can send a ray through them again.
+right of the goal. **S** reaches the two cloud rabbits in the rear mirror
+room; **D** or **J** reaches the two in the right-hand jade gallery. **A**
+enters the left room and its large synthetic cumulonimbus. Both players and
+balls pass through the clouds. Mirrors and glass can send a ray through them again.
 
 The [solver](src/cpu/streams.rs) samples the two angular dimensions of
 incoming light in 26 directions at each occupied 3D location. For a
@@ -342,16 +345,19 @@ cargo run --locked --release --features gpu -- --bake-cloud target/rayloom
 ```
 
 The first command rotates the sky and camera independently. The next
-two draw the experimental cloud on CPU and GPU. The last regenerates
-the arena volume with 28% of the experimental extinction. The game
-loads the copy in [docs/models](docs/models/LICENSE.txt). Its 4,278,744
-bytes contain one occupancy bit per voxel and eight bytes per stored
-sample. All five rabbits share a single 16 MiB texture at runtime.
+two draw the experimental cloud on CPU and GPU. The last regenerates both
+game volumes: the bunny with 28% of the experimental extinction and the
+left cumulonimbus from the deterministic `Cumulonimbus` preset with fixed
+pre-lit arena responses. The game loads the copies in
+[docs/models](docs/models/LICENSE.txt). The bunny's 4,278,744 bytes and the
+left cloud's 2,798,256 bytes each contain one occupancy bit per voxel and
+eight bytes per stored sample. All five rabbits share layer 0's 16 MiB
+texture; the cumulonimbus uses layer 1, making a 32 MiB atlas.
 
 The [arena shader](src/game/clouds.wgsl) clips the march to the occupied
 part of the ray using four horizontal bands. It fetches four samples
 together and composites them in order. Each native renderer keeps the bounds
-with its volume. The GPU test compares the clipped and full marches pixel
+for both layers. The GPU test compares the clipped and full marches pixel
 for pixel in the gallery and on two disconnected sheets one voxel thick.
 It also checks that loading the second volume leaves the first image unchanged.
 
@@ -831,7 +837,7 @@ ring marks the ball in reach, and the lights above the goal count scores.
 | B | Cycle the secondary mirror limit between 2, 4 and 6 |
 | T | Toggle the painted surface on the centrepiece |
 | V | Cycle through the rabbit, Marcus Aurelius and Selene |
-| J | Jump between the court and the jade gallery, keeping the current match |
+| J | Jump between the court and the right-hand jade gallery, keeping the current match |
 | M | Toggle mirrors on the four walls of the main court |
 | N / Shuffle | Restart with new light paths, ball positions, sizes and finishes |
 | R | Restart the current layout with the same count |
@@ -839,15 +845,18 @@ ring marks the ball in reach, and the lights above the goal count scores.
 | G | Return to the viewer at the same angle |
 
 Walk backwards from spawn with **S** through the cyan doorway to enter
-the [mirror room](src/game/mirrors.wgsl). Its ceiling, floor and walls
+the rear [mirror room](src/game/mirrors.wgsl). Its ceiling, floor and walls
 reflect the connecting rooms through their openings. Balls can roll through too.
-Continue through the green doorway to enter the jade gallery. Four jade
-and three glass rabbits share a single 2 MiB signed distance texture for
-ray marching and collisions. Glass indices are 1.33, 1.46 and 1.67. The
-shader follows up to three internal segments, then falls back to tinted
-reflection. Jade uses a local estimate of scattered light. Secondary
+From spawn, **A** enters the left cloud-dome room and **D** enters the
+right jade gallery; **J** jumps directly to that gallery. The old rear
+gallery doorway is sealed, so the gallery is no longer behind the mirror
+room. Four jade and three glass rabbits share a single 2 MiB signed distance
+texture for ray marching and collisions. Glass indices are 1.33, 1.46 and
+1.67. The shader follows up to three internal segments, then falls back to
+tinted reflection. Jade uses a local estimate of scattered light. Secondary
 hits on statues use simplified shading. The gallery was added after
-the v1.0.0 measurements.
+the v1.0.0 measurements. The checked-in gallery and cloud figures and the
+historical timing tables predate the side-room rearrangement.
 
 The source PLY lists 35,947 vertices and 69,451 triangles. Its faces
 reference 34,834 vertices. Closing five openings yields 69,674 triangles.
@@ -910,12 +919,14 @@ frosted glass and jade. Frosted glass blends refraction with diffuse
 light. Jade estimates scattering along the refracted chord using coloured
 attenuation and light from both sides. It does not run the studio bake.
 
-Three [moving lights](src/game/lights.rs) per room follow seeded paths
-on the simulation clock. Each has a bright core inside a soft halo.
-The [shader](src/game/lights.wgsl) integrates each sphere's emission
+Three [moving lights](src/game/lights.rs) in each of the court, rear mirror
+room and right gallery follow seeded paths on the simulation clock. The left
+cumulonimbus uses its baked response and light arriving through its portal. Each
+moving light has a bright core inside a soft halo. The
+[shader](src/game/lights.wgsl) integrates each sphere's emission
 along a ray up to the next surface, including reflected and refracted
 views. Nearby surfaces receive approximate coloured light with the
-partition blocking it outside the doorway. Balls also cast soft shadows
+room partitions blocking it outside the doorways. Balls also cast soft shadows
 on surfaces. Each frame, the CPU bins possible blockers by direction
 from each light. The shader intersects these masks with the segment
 masks, then estimates coverage by each remaining ball. Glass and jade

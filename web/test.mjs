@@ -9,7 +9,7 @@ function frame(dt = 0) {
 }
 const ptr = g.shader();
 const shader = new TextDecoder().decode(new Uint8Array(g.memory.buffer, ptr, g.shader_len()));
-for (const file of ["gpu/screen","game/court","shared/segments","game/lights","game/balls","game/gallery","game/clouds","game/mirrors","game/panel"]) {
+for (const file of ["gpu/screen","game/rooms","game/court","shared/segments","game/lights","game/balls","game/gallery","game/clouds","game/mirrors","game/panel"]) {
   assert.ok(shader.includes(read("src/" + file + ".wgsl").toString()), file);
 }
 const data = read('docs/models/stanford-bunny.sdf');
@@ -32,6 +32,16 @@ g.cloud_release();
 g.cloud_input(1);
 assert.equal(g.cloud_decode(),0);
 g.cloud_release();
+const dome = read('docs/models/synthetic-dome.cloud');
+const domeInput = g.dome_input(dome.length);
+new Uint8Array(g.memory.buffer,domeInput,dome.length).set(dome);
+const domeDense = g.dome_decode();
+assert.ok(domeDense);
+assert.ok(new Uint8Array(g.memory.buffer,domeDense,8*data.length).some(x=>x!==0));
+g.dome_release();
+g.dome_input(1);
+assert.equal(g.dome_decode(),0);
+g.dome_release();
 const start = frame();
 // Replacing the atlas must invalidate previously scanned model bounds.
 const replacement = new Uint8Array(data.length).fill(255);
@@ -66,7 +76,7 @@ for (const expected of [4,6,2]) {
   assert.equal(frame().at(-1),expected);
 }
 g.key(13,1); // J
-assert.ok(frame()[2] > 27);
+assert.ok(frame()[0] > 8);
 g.key(13,1);
 assert.deepEqual(frame(),start);
 assert.equal(start[14],96);

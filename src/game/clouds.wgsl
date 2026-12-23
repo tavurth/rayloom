@@ -8,15 +8,16 @@ fn cloud_local(cs: vec2f, p: vec3f) -> vec3f {
 
 // Four horizontal slabs conservatively cover the texture's nonzero
 // texels including filtering support. Intersect all four in parallel.
-fn support(p: vec3f, v: vec3f, length_voxels: f32) -> vec2f {
+fn support(p: vec3f, v: vec3f, length_voxels: f32, layer: u32) -> vec2f {
     let inv = 1.0/select(v,vec3f(1e-12),abs(v)<vec3f(1e-12));
     let y = vec4f(0.0,0.25,0.5,0.75);
-    let x0 = (game.support[0]-p.x)*inv.x;
-    let x1 = (game.support[1]-p.x)*inv.x;
-    let y0 = (y-game.support[4]-p.y)*inv.y;
-    let y1 = (y+0.25+game.support[4]-p.y)*inv.y;
-    let z0 = (game.support[2]-p.z)*inv.z;
-    let z1 = (game.support[3]-p.z)*inv.z;
+    let s = 5u*layer;
+    let x0 = (game.support[s]-p.x)*inv.x;
+    let x1 = (game.support[s+1u]-p.x)*inv.x;
+    let y0 = (y-game.support[s+4u]-p.y)*inv.y;
+    let y1 = (y+0.25+game.support[s+4u]-p.y)*inv.y;
+    let z0 = (game.support[s+2u]-p.z)*inv.z;
+    let z1 = (game.support[s+3u]-p.z)*inv.z;
     let lo = max(max(min(x0,x1),min(y0,y1)),min(z0,z1));
     let hi = min(min(max(x0,x1),max(y0,y1)),max(z0,z1));
     let a = select(vec4f(length_voxels+2.0),lo,lo<=hi);
@@ -26,7 +27,14 @@ fn support(p: vec3f, v: vec3f, length_voxels: f32) -> vec2f {
     return clamp(vec2f(floor(first)-1.0,ceil(last)+1.0),vec2f(0.0),vec2f(length_voxels));
 }
 
-// RGB contains premultiplied scattered light. W is remaining transmission.
+fn cloud_sample(p: vec3f, layer: f32) -> vec4f {
+    // Keep the trilinear footprint inside the selected half of the atlas.
+    let edge = 0.5/f32(textureDimensions(clouds,0).x);
+    let z = clamp(p.z,edge,1.0-edge);
+    return textureSampleLevel(clouds,filtering,vec3f(p.xy,0.5*(z+layer)),0.0);
+}
+
+// RGB contains premultiplied scattered light. W is per-sample opacity.
 fn media(o: vec3f, d: vec3f, limit: f32) -> vec4f {
     if !(limit > 0.0 && dot(d,d) > 0.0) { return vec4f(0.0,0.0,0.0,1.0); }
     var light = vec3f(0.0);
@@ -80,42 +88,48 @@ fn media(o: vec3f, d: vec3f, limit: f32) -> vec4f {
         // work geometrically even for a degenerate secondary direction.
         let diagonal = sqrt(3.0)*side;
         let length_voxels = min(diagonal,(last-first)*side/s.centre.w);
-        var response = vec3f(0.0);
-        var through = 1.0;
+        var integral = rayloom_volume_empty();
         var moment = 0.0;
-        let span = support(origin,step,length_voxels);
+        let span = support(origin,step,length_voxels,u32(s.pose.w));
         let end = u32(ceil(span.y));
+        // Keep the old integer sample lattice even when a clamped bound is fractional.
+        var cursor = rayloom_segment_with_coverage(origin,step,f32(u32(span.x)),ceil(span.y),1.0,length_voxels);
         // Issue independent texture reads together, then integrate each
-        // sample in its original order. The tail includes the fractional step.
+        // sample in its original order. The cursor owns the fractional tail.
         var j = u32(span.x);
         for (; j + 4u <= u32(span.y); j += 4u) {
-            let t = f32(j)+0.5;
-            let a = textureSampleLevel(clouds,filtering,origin+t*step,0.0);
-            let b = textureSampleLevel(clouds,filtering,origin+(t+1.0)*step,0.0);
-            let c = textureSampleLevel(clouds,filtering,origin+(t+2.0)*step,0.0);
-            let e = textureSampleLevel(clouds,filtering,origin+(t+3.0)*step,0.0);
-            moment += through*a.w*t;
-            response += through*a.xyz;
-            through *= 1.0-a.w;
-            moment += through*b.w*(t+1.0);
-            response += through*b.xyz;
-            through *= 1.0-b.w;
-            moment += through*c.w*(t+2.0);
-            response += through*c.xyz;
-            through *= 1.0-c.w;
-            moment += through*e.w*(t+3.0);
-            response += through*e.xyz;
-            through *= 1.0-e.w;
+            let a_next = rayloom_segment_next(cursor);
+            let b_next = rayloom_segment_next(a_next.segment);
+            let c_next = rayloom_segment_next(b_next.segment);
+            let e_next = rayloom_segment_next(c_next.segment);
+            cursor = e_next.segment;
+            let ar = a_next.request;
+            let br = b_next.request;
+            let cr = c_next.request;
+            let er = e_next.request;
+            let a = cloud_sample(ar.position,s.pose.w);
+            let b = cloud_sample(br.position,s.pose.w);
+            let c = cloud_sample(cr.position,s.pose.w);
+            let e = cloud_sample(er.position,s.pose.w);
+            moment += integral.w*(a.w*ar.coverage)*ar.distance;
+            integral = rayloom_volume_accumulate_weighted(integral,a,ar.coverage);
+            moment += integral.w*(b.w*br.coverage)*br.distance;
+            integral = rayloom_volume_accumulate_weighted(integral,b,br.coverage);
+            moment += integral.w*(c.w*cr.coverage)*cr.distance;
+            integral = rayloom_volume_accumulate_weighted(integral,c,cr.coverage);
+            moment += integral.w*(e.w*er.coverage)*er.distance;
+            integral = rayloom_volume_accumulate_weighted(integral,e,er.coverage);
         }
         for (; j < end; j++) {
-            let k = f32(j);
-            let weight = min(1.0,length_voxels-k);
-            let t = k+0.5*weight;
-            let v = textureSampleLevel(clouds,filtering,origin+t*step,0.0)*weight;
-            moment += through*v.w*t;
-            response += through*v.xyz;
-            through *= 1.0-v.w;
+            let next = rayloom_segment_next(cursor);
+            cursor = next.segment;
+            let request = next.request;
+            let sample = cloud_sample(request.position,s.pose.w);
+            moment += integral.w*(sample.w*request.coverage)*request.distance;
+            integral = rayloom_volume_accumulate_weighted(integral,sample,request.coverage);
         }
+        let response = integral.xyz;
+        let through = integral.w;
         let opacity = 1.0-through;
         if opacity > 0.0 {
             // Split the analytic glow integral at the mean absorption

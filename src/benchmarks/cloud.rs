@@ -7,6 +7,7 @@ use super::{
 };
 use crate::cpu::streams::{Grid, Solver};
 use glam::{Mat3, Vec3, Vec3Swizzles, Vec4};
+use rayloom::volume::{RaySegment, integrate_segment};
 use rayon::prelude::*;
 use std::{error::Error, path::Path};
 
@@ -101,18 +102,18 @@ fn dense(lit: &[Vec4], size: usize, angle: f32, dusk: f32) -> Vec<Vec3> {
             if p.y < 0. || p.y > 2. * mid {
                 return sky;
             }
-            let mut through = 1.;
-            let mut colour = Vec3::ZERO;
-            for z in -91..91 {
-                let q = p + rotation.z_axis * (z as f32 + 0.5);
-                if q.min_element() < 0. || q.max_element() > 2. * mid {
-                    continue;
-                }
-                let v = sample(lit, q);
-                colour += through * v.truncate();
-                through *= 1. - v.w;
-            }
-            colour + through * sky
+            let ray = RaySegment {
+                origin: p.to_array(),
+                direction: rotation.z_axis.to_array(),
+                start: -91.,
+                end: 91.,
+                step: 1.,
+            };
+            let integral = integrate_segment(ray, |request| {
+                let q = Vec3::from_array(request.position);
+                if q.min_element() < 0. || q.max_element() > 2. * mid { [0.; 4] } else { sample(lit, q).to_array() }
+            });
+            Vec3::new(integral[0], integral[1], integral[2]) + integral[3] * sky
         })
         .collect()
 }
@@ -137,6 +138,30 @@ fn sky_basis(solver: &Solver) -> [Vec<Vec3>; 3] {
 }
 
 #[cfg(feature = "gpu")]
+fn bake_dome(out: &Path) -> Result<(), Box<dyn Error>> {
+    // Keep the established filename for the left room, but bake its new
+    // tower-and-anvil cumulonimbus density.
+    let cloud = rayloom::sky::Cloud::new(SIDE, rayloom::sky::CloudKind::Cumulonimbus, 0x51a7e);
+    let sun = Vec3::new(-0.75, 0.9, -0.34).normalize();
+    let data: Vec<_> = cloud
+        .densities()
+        .par_iter()
+        .enumerate()
+        .map(|(i, &density)| {
+            let opacity = 1. - (-0.28 * density).exp();
+            let p = Vec3::new((i % SIDE) as f32, (i / SIDE % SIDE) as f32, (i / SIDE / SIDE) as f32)
+                / (SIDE - 1) as f32;
+            let direction = (p - Vec3::splat(0.5)).normalize_or_zero();
+            let diffuse = 0.41 + 0.38 * direction.y;
+            let direct = 0.25 + 0.75 * direction.dot(sun).max(0.).powi(8);
+            Vec4::new(opacity * diffuse, opacity * direct, opacity * 0.55, opacity)
+        })
+        .collect();
+    crate::gpu::cloud::save_named(out, "synthetic-dome.cloud", &crate::gpu::cloud::pack(&data))?;
+    Ok(())
+}
+
+#[cfg(feature = "gpu")]
 pub fn bake_game(out: &Path) -> Result<(), Box<dyn Error>> {
     // Players need to see the court through the centre of the cloud.
     // Recompute the scattering at the game's lower optical thickness.
@@ -146,6 +171,7 @@ pub fn bake_game(out: &Path) -> Result<(), Box<dyn Error>> {
     let data = grid.rgba(&response.relight(&[Vec3::X, Vec3::Y, Vec3::Z]));
     std::fs::create_dir_all(out)?;
     crate::gpu::cloud::save_volume(out, &crate::gpu::cloud::pack(&data))?;
+    bake_dome(out)?;
     Ok(())
 }
 

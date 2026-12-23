@@ -48,7 +48,7 @@ Rayloom</a>
 <div class="bounce-control"><label for="depth">Bounces <span id="depth-value"></span></label>
 <input id="depth" type="range" min="1" step="1">
 <button id="secondary" title="Mirror bounces after reflection or refraction (B). Limited by the main slider.">Secondary 2</button></div>
-<button id="gallery" title="Jump between the court and jade gallery (J)">Rabbits</button>
+<button id="gallery" title="Jump between the court and right-hand jade gallery (J)">Rabbits</button>
 <button id="subject" title="Cycle the gallery centrepiece through Bunny, Marcus and Selene (V)">Bunny</button>
 <button id="texture" title="Toggle the central statue’s painted pattern (T)">Texture on</button>
 <button id="settings">Settings</button>
@@ -62,7 +62,7 @@ Rayloom</a>
 <button data-key="KeyD" aria-label="Move right">→</button>
 <button data-key="Space">Kick</button><button data-key="KeyM">Mirrors</button>
 </div>
-<p class="note" id="help">WASD to move · Mouse or drag to aim · Click or Space to kick · J for rabbits · V to swap · T for texture · Esc to release or exit</p>
+<p class="note" id="help">WASD to move · Mouse or drag to aim · Click or Space to kick · A left cumulonimbus · S rear mirrors · D or J right rabbits · V to swap · T for texture · Esc to release or exit</p>
 </div>
 </div>
 </header>
@@ -350,7 +350,8 @@ Contents <span id="current-section"></span>
 </section>
 <section id="a-room-that-changes-every-frame" class="level2">
 <h2>H. A room that changes every frame</h2>
-<p>The live arena moves the lights and the balls. A fixed image response would expire each frame. Instead the shader intersects rays with spheres and room planes and follows successive mirror reflections. The court has a goal. Walk backwards through the cyan doorway and the floor, ceiling and all four walls become mirrors.</p>
+<p>The live arena moves the lights and the balls. A fixed image response would expire each frame. Instead the shader intersects rays with spheres and room planes and follows successive mirror reflections. The court has a goal and three connections: the rear cyan mirror room, the left cumulonimbus and the right jade gallery. Walk backwards through the cyan doorway and the rear room’s floor, ceiling and walls become mirrors. The old rear gallery doorway is sealed; the gallery is entered from the court’s right wall.</p>
+<p>The recorded views and timing tables in this appendix predate the side-room rearrangement.</p>
 <figure id="comparison">
 <a data-bounces="6" href="figures/mirrors.png"><img src="figures/mirrors.webp" width="768" height="768" alt="Six reflections in the mirror room" loading="lazy"></a><a data-bounces="64" href="figures/mirrors-64.png"><img src="figures/mirrors-64.webp" width="768" height="768" alt="The same mirror room with 64 reflections" loading="lazy"></a>
 <div class="comparison-bar" hidden>
@@ -363,7 +364,7 @@ Contents <span id="current-section"></span>
 </figure>
 <section id="moving-volumes" class="level3">
 <h3>Moving volumes</h3>
-<p>Each room has three moving spheres of light with a bright core and a soft halo. As in the quartic fog example by matejlou (2025), the shader integrates a radial density proportional to <span class="formula"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mo>−</mo><msup><mi>r</mi><mn>2</mn></msup><msup><mo stretchy="false" form="postfix">)</mo><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">(1-r^2)^2</annotation></semantics></math></span> inside the unit sphere. Clipping the chord at the next hit keeps a foreground ball in front of the glow. Reflection and transmission rays sample the same moving volumes.</p>
+<p>The court, rear mirror room and right gallery each have three moving spheres of light with a bright core and a soft halo. The left cumulonimbus uses its baked response and light arriving through its portal. As in the quartic fog example by matejlou (2025), the shader integrates a radial density proportional to <span class="formula"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mo stretchy="false" form="prefix">(</mo><mn>1</mn><mo>−</mo><msup><mi>r</mi><mn>2</mn></msup><msup><mo stretchy="false" form="postfix">)</mo><mn>2</mn></msup></mrow><annotation encoding="application/x-tex">(1-r^2)^2</annotation></semantics></math></span> inside the unit sphere. Clipping the chord at the next hit keeps a foreground ball in front of the glow. Reflection and transmission rays sample the same moving volumes.</p>
 <p>The shader estimates coloured spill on nearby surfaces and checks the partition at the door. The original build omitted ball shadows from these lights. Appendix Q measures the updated shader. Clear balls in the starting layout use indices 1.33, 1.42, 1.52 and 1.76. Frosted glass blends a diffuse response with transmission. Jade approximates scattering from chord length and lighting at both ends.</p>
 </section>
 <section id="choosing-a-stopping-point" class="level3">
@@ -439,7 +440,7 @@ Contents <span id="current-section"></span>
 <p>Follow one blue flower from the rabbit’s cheek into the mirror. It should stay put as you walk. How much does it cost to keep it there?</p>
 <p>We generate a 256 × 256 tile once. Its nine levels of detail occupy 87,381 bytes. The shader uses triplanar texturing (Geiss, 2007) in the statue’s own coordinates. It weights each sample by the eighth power of the corresponding normal component. Longer paths see a coarser level, which keeps the pattern legible in reflections.</p>
 <figure><div class="pair"><a href="figures/painted.png"><img src="figures/painted.webp" width="768" height="768" alt="Cobalt rosettes across the surface of the Stanford Bunny" loading="lazy"></a><a href="figures/roman.png"><img src="figures/roman.webp" width="768" height="768" alt="A jade rendering of the Roman portrait of Marcus Aurelius" loading="lazy"></a></div><figcaption><b>Fig. 11</b> The Stanford Bunny with cobalt decoration and Marcus Aurelius in jade. Scans courtesy of the Stanford University Computer Graphics Laboratory and Musée Saint-Raymond / IMA Solutions (CC0 for the Roman scan).</figcaption></figure>
-<p>Press <strong>J</strong> to visit the gallery. <strong>V</strong> cycles through the rabbit, <a href="https://commons.wikimedia.org/wiki/File:MSR-Marc_Aur%C3%A8le-Ra61b.stl">Marcus Aurelius</a> and Selene, a procedural bust. <strong>T</strong> changes the finish. The Roman scan has 489,920 triangles. Each shape occupies 2 MiB in the game. Neither the mirrors nor the new finish require another copy.</p>
+<p>Press <strong>J</strong> to visit the right-hand gallery, or walk through the court’s right doorway with <strong>D</strong>. <strong>V</strong> cycles through the rabbit, <a href="https://commons.wikimedia.org/wiki/File:MSR-Marc_Aur%C3%A8le-Ra61b.stl">Marcus Aurelius</a> and Selene, a procedural bust. <strong>T</strong> changes the finish. The Roman scan has 489,920 triangles. Each shape occupies 2 MiB in the game. Neither the mirrors nor the new finish require another copy.</p>
 <div class="dataset"><div class="table-label">Table 07</div><div class="table-title" id="finish-title">Median offscreen draw time with plain jade and cobalt decoration</div><div class="scroll"><table id="finish" aria-labelledby="finish-title"><thead><tr><th>Shape</th><th>Secondary limit</th><th>Jade (ms)</th><th>Painted (ms)</th></tr></thead><tbody><tr><td>Rabbit</td><td>2</td><td>10.575</td><td>10.547</td></tr><tr><td>Rabbit</td><td>6</td><td>17.059</td><td>17.489</td></tr><tr><td>Marcus</td><td>2</td><td>11.837</td><td>11.775</td></tr><tr><td>Marcus</td><td>6</td><td>18.405</td><td>18.507</td></tr><tr><td>Selene</td><td>2</td><td>11.206</td><td>11.124</td></tr><tr><td>Selene</td><td>6</td><td>18.415</td><td>18.473</td></tr></tbody></table></div><div class="downloads"><a href="finish.csv" download>Download CSV ↓</a><a href="finish-samples.csv" download>Raw samples ↓</a></div></div>
 <p>We held the camera fixed at 1536 × 1536 with 96 balls and six camera bounces on the M4 Max. We alternated which finish went first, discarded three warmup pairs per setting and pooled 18 pairs from each of two runs. Each column gives the median of 36 complete offscreen draws. Painting Marcus changed the median by <span class="formula"><math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>−</mi><mn>0.062</mn></mrow><annotation encoding="application/x-tex">-0.062</annotation></semantics></math></span> ms at two secondary bounces and +0.102 ms at six. With differences this small, run-to-run variation matters.</p>
 </section>
@@ -466,10 +467,10 @@ Contents <span id="current-section"></span>
 <p>Changing the camera leaves the three responses intact. Changing the density, the scattering properties or the set of sky patterns calls for a new solve. A material that scatters red and blue differently would also need separate colour responses for each pattern.</p>
 </section>
 <section id="five-clouds-in-the-arena" class="level2">
-<h2>P. Five clouds in the arena</h2>
-<p>Walk through the rabbit on the court and look back. The cloud stays put, but the distance you see through it changes with every step. Press <strong>J</strong> to reach the other four. In a mirror, a single line of sight can cross the same cloud several times.</p>
-<figure><div class="pair"><a href="figures/cloud-court.png"><img src="figures/cloud-court.webp" width="768" height="768" alt="A white rabbit floats to the right of the goal among the balls" loading="lazy"></a><a href="figures/cloud-gallery.png"><img src="figures/cloud-gallery.webp" width="768" height="768" alt="Two translucent cloud rabbits in front of a cobalt statue and its reflections" loading="lazy"></a></div><figcaption><b>Fig. 14</b> The court and the far gallery. All five clouds share one texture. Stanford Bunny courtesy of the Stanford University Computer Graphics Laboratory.</figcaption></figure>
-<p>The arena uses 28% of the experiment’s extinction so that a player inside the cloud can still see the ball. We recomputed the scattering with the same grid, 26 directions and eight orders. Players and balls pass straight through. For moving lights we approximate the glow by splitting it at the mean depth of absorption. The lights do not change the baked scattering.</p>
+<h2>P. Five rabbits and a cumulonimbus</h2>
+<p>Walk through the rabbit on the court and look back. The cloud stays put, but the distance you see through it changes with every step. <strong>S</strong> reaches the two rabbits in the rear mirror room; <strong>D</strong> or <strong>J</strong> reaches the two in the right-hand gallery. <strong>A</strong> enters the left room and its large synthetic cumulonimbus. In a mirror, a single line of sight can cross the same cloud several times.</p>
+<figure><div class="pair"><a href="figures/cloud-court.png"><img src="figures/cloud-court.webp" width="768" height="768" alt="A white rabbit floats to the right of the goal among the balls" loading="lazy"></a><a href="figures/cloud-gallery.png"><img src="figures/cloud-gallery.webp" width="768" height="768" alt="Recorded view of two translucent cloud rabbits in front of a cobalt statue and its reflections" loading="lazy"></a></div><figcaption><b>Fig. 14</b> Recorded court and gallery views, predating the side-room rearrangement. The five bunny clouds share texture layer 0; the left cumulonimbus uses a second synthetic layer. Stanford Bunny courtesy of the Stanford University Computer Graphics Laboratory.</figcaption></figure>
+<p>The bunny arena volume uses 28% of the experiment’s extinction so that a player inside the cloud can still see the ball. We recomputed its scattering with the same grid, 26 directions and eight orders. The cumulonimbus uses the deterministic synthetic <code>Cumulonimbus</code> density preset and fixed pre-lit arena responses. Players and balls pass straight through both. For moving lights we approximate the glow by splitting it at the mean depth of absorption. The lights do not change the baked scattering.</p>
 <section id="how-much-of-the-box-is-empty" class="level3">
 <h3>How much of the box is empty?</h3>
 <p>The ears occupy a narrow part of the cube. At load time we divide the volume into four horizontal bands and bound the occupied texels in each, allowing for the reach of trilinear filtering. A ray can skip everything before the first possible contribution and after the last. We keep the original sample positions, fetch four texels together and accumulate them in order. Each volume keeps its own bounds.</p>
@@ -528,7 +529,7 @@ cargo run --release --features gpu -- --spin --shells --uncapped</code></pre>
 <p>For Appendix Q, run <code>python3 paper/arena_comparison.py</code> with both historical commits available. Appendix R uses the CPU tests and <code>viewer_frames</code>, which also saves the cloud images.</p>
 <section id="in-the-browser" class="level3">
 <h3>In the browser</h3>
-<p>Select <strong>Play arena</strong>, kick a ball and back through the cyan door. The browser counter includes display pacing. WebAssembly runs the simulation and WebGPU draws the scene. Saved views remain available without WebGPU.</p>
+<p>Select <strong>Play arena</strong>, kick a ball, then use <strong>S</strong> for the rear mirrors, <strong>A</strong> for the left cumulonimbus or <strong>D</strong> / <strong>J</strong> for the right jade gallery. The browser counter includes display pacing. WebAssembly runs the simulation and WebGPU draws the scene. Saved views remain available without WebGPU.</p>
 </section>
 <section id="at-the-keyboard" class="level3">
 <h3>At the keyboard</h3>

@@ -8,14 +8,28 @@ pub(super) struct Cloud {
     pub size: f32,
     pub yaw: f32,
     pub dusk: f32,
+    pub layer: f32,
 }
 
-pub(super) const CLOUDS: [Cloud; 5] = [
-    Cloud { centre: Vec3::new(3.1, 1.94, -2.1), size: 3.55, yaw: -0.72, dusk: 0.05 },
-    Cloud { centre: Vec3::new(-3.9, 2.05, 19.4), size: 3.75, yaw: 2.55, dusk: 0.89 },
-    Cloud { centre: Vec3::new(3.65, 1.8, 21.1), size: 3.1, yaw: -2.4, dusk: 0.15 },
-    Cloud { centre: Vec3::new(-2.13, 1.66, 33.1), size: 2.58, yaw: 2.46, dusk: 0.24 },
-    Cloud { centre: Vec3::new(2.08, 1.8, 33.15), size: 2.87, yaw: -2.58, dusk: 0.79 },
+const OLD_GALLERY_DOOR: f32 = 3. * super::BOUNDS.z;
+const fn gallery_cloud(x: f32, y: f32, z: f32, size: f32, yaw: f32, dusk: f32) -> Cloud {
+    Cloud {
+        centre: Vec3::new(super::arena::GALLERY_DOOR + z - OLD_GALLERY_DOOR, y, -x),
+        size,
+        yaw: yaw + std::f32::consts::FRAC_PI_2,
+        dusk,
+        layer: 0.,
+    }
+}
+
+pub(super) const CLOUDS: [Cloud; 6] = [
+    Cloud { centre: Vec3::new(3.1, 1.94, -2.1), size: 3.55, yaw: -0.72, dusk: 0.05, layer: 0. },
+    Cloud { centre: Vec3::new(-3.9, 2.05, 19.4), size: 3.75, yaw: 2.55, dusk: 0.89, layer: 0. },
+    Cloud { centre: Vec3::new(3.65, 1.8, 21.1), size: 3.1, yaw: -2.4, dusk: 0.15, layer: 0. },
+    gallery_cloud(-2.13, 1.66, 33.1, 2.58, 2.46, 0.24),
+    gallery_cloud(2.08, 1.8, 33.15, 2.87, -2.58, 0.79),
+    // The cumulonimbus tower and anvil rise from the left room's floor.
+    Cloud { centre: Vec3::new(-17., 0., 0.), size: 14., yaw: 0., dusk: 0.15, layer: 1. },
 ];
 
 const _: () = assert!(CLOUDS.len() <= 32);
@@ -23,8 +37,11 @@ const _: () = assert!(CLOUDS.len() <= 32);
 // Project four horizontal bands onto XZ while decoding the shared asset.
 // The extra texel on either side covers the trilinear footprint.
 pub(crate) type Support = [[f32; 4]; 5];
+pub(crate) type Supports = [Support; 2];
 #[cfg(any(test, target_arch = "wasm32"))]
-pub(crate) const FULL: Support = [[0.; 4], [1.; 4], [0.; 4], [1.; 4], [0.; 4]];
+const FULL_SUPPORT: Support = [[0.; 4], [1.; 4], [0.; 4], [1.; 4], [0.; 4]];
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) const FULL: Supports = [FULL_SUPPORT, FULL_SUPPORT];
 
 fn support(bytes: &[u8]) -> Support {
     let mut bounds = [[1.; 4], [0.; 4], [1.; 4], [0.; 4], [1. / SIZE as f32; 4]];

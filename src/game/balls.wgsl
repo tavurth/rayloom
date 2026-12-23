@@ -109,10 +109,13 @@ fn sphere(p: vec3f, d: vec3f, hit: Hit) -> vec3f {
 }
 
 fn floor_light(p: vec3f, ray: vec3f, aa: f32) -> vec3f {
-    var color = deck(p.xz,aa)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS);
+    let id = room_index(p);
+    let local = room_local(p,id);
+    let half = room_half(id);
+    var color = deck(local.xz,half.xz,aa)+spill(p,vec3f(0,1,0),0.0,MAX_BALLS);
     var shade = 1.0;
     var glow = vec3f(0.0);
-    let bin = vec2u(clamp(p.xz+game.bounds.xz,vec2f(0),vec2f(f32(FLOOR_X-1u),f32(FLOOR_Z-1u))));
+    let bin = vec2u(clamp(p.xz-WORLD_MIN,vec2f(0),vec2f(f32(FLOOR_X-1u),f32(FLOOR_Z-1u))));
     for(var base=0u; base<u32(game.status.z); base+=128u) {
         let mask = game.floor_bins[bin.x*MASK_GROUPS+base/128u] &
                    game.floor_bins[(FLOOR_X+bin.y)*MASK_GROUPS+base/128u];

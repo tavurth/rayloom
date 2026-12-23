@@ -96,8 +96,8 @@ fn gallery_frames() {
     let mut moving = Game::default();
     moving.key(crate::game::KeyCode::KeyJ, true);
     for j in 0..6 {
-        moving.player.eye.x += 0.075;
-        moving.player.eye.z += 0.25;
+        moving.player.eye.x += 0.25;
+        moving.player.eye.z -= 0.075;
         moving.look((-70., 12.));
         let a = read(&courts[0], &moving);
         for court in &courts[1..] {

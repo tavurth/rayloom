@@ -1,6 +1,7 @@
 //! Orthographic yaw camera. All pixels down one screen column share the
 //! same XZ path. Only the height and the background vary along the column.
 use glam::{Vec3, Vec4};
+use rayloom::volume::{RaySegment, VOLUME_EMPTY, accumulate};
 use rayon::prelude::*;
 
 pub(super) const SIDE: usize = 128;
@@ -49,9 +50,16 @@ pub(super) fn render(
     let mut columns = vec![Vec3::ZERO; size * size];
     columns.par_chunks_mut(size).enumerate().for_each(|(x, column)| {
         let start = origin(x, 0);
+        let ray = RaySegment {
+            origin: start.to_array(),
+            direction: direction.to_array(),
+            start: -(depth as f32),
+            end: depth as f32,
+            step: 1.,
+        };
         let mut steps = Vec::with_capacity((2 * depth) as usize);
-        for t in -depth..depth {
-            let p = start + direction * (t as f32 + 0.5);
+        for request in ray.cursor() {
+            let p = Vec3::from_array(request.position);
             if !(0.0..=LAST).contains(&p.x) || !(0.0..=LAST).contains(&p.z) {
                 continue;
             }
@@ -71,8 +79,7 @@ pub(super) fn render(
             }
         }
         for (pixel, &(height, sky)) in column.iter_mut().zip(&rows) {
-            let mut through = 1.;
-            let mut colour = Vec3::ZERO;
+            let mut integral = VOLUME_EMPTY;
             if (0.0..=LAST).contains(&height) {
                 let y = (height as usize).min(SIDE - 2);
                 let fy = height - y as f32;
@@ -80,12 +87,12 @@ pub(super) fn render(
                 for step in &steps {
                     if step.rows & bit != 0 {
                         let v = step.sample(data, y, fy);
-                        colour += v.truncate() * through;
-                        through *= 1. - v.w;
+                        accumulate(&mut integral, v.to_array());
                     }
                 }
             }
-            *pixel = colour + sky * through;
+            let colour = Vec3::new(integral[0], integral[1], integral[2]);
+            *pixel = colour + sky * integral[3];
         }
     });
     let mut pixels = vec![Vec3::ZERO; size * size];

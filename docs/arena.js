@@ -29,14 +29,19 @@
   async function init() {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('No WebGPU adapter available');
-    const [response,cloudFile,...models] = await Promise.all([
-      fetch('arena.wasm'),fetch('models/stanford-bunny.cloud'),fetch('models/stanford-bunny.sdf'),fetch('models/roman.sdf'),fetch('models/bust.sdf')
+    const fresh = url => fetch(url,{cache:'no-store'});
+    const [response,cloudFile,domeFile,...models] = await Promise.all([
+      fresh('arena.wasm'),fresh('models/stanford-bunny.cloud'),fresh('models/synthetic-dome.cloud'),
+      fresh('models/stanford-bunny.sdf'),fresh('models/roman.sdf'),fresh('models/bust.sdf')
     ]);
-    if (!cloudFile.ok) throw new Error('Missing cloud volume');
+    if (!cloudFile.ok || !domeFile.ok) throw new Error('Missing cloud volume');
     if (models.some(m => !m.ok)) throw new Error('Missing gallery distance field');
     if (!response.ok) throw new Error('Missing arena.wasm');
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer());
     const g = instance.exports;
+    if (typeof g.dome_input !== 'function' || typeof g.dome_decode !== 'function') {
+      throw new Error('Arena Wasm is out of date; reload the page to fetch the current binary');
+    }
     // Choose once for both preview and play. Rotating or resuming keeps user settings.
     const touch = window.matchMedia('(pointer: coarse) and (hover: none)').matches;
     const pixelRatioCap = touch ? 1.5 : Infinity;
@@ -74,19 +79,23 @@
     });
     device.queue.writeTexture({texture:volume},field,{bytesPerRow:size,rowsPerImage:size},[size,size,size*models.length]);
     const cloud = device.createTexture({
-      dimension:'3d', size:[size,size,size], format:'rgba16float',
+      dimension:'3d', size:[size,size,size*2], format:'rgba16float',
       usage:GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
     });
-    const packed = new Uint8Array(await cloudFile.arrayBuffer());
-    if (packed.length < size**3/8 || packed.length > size**3*8 + size**3/8) {
-      throw new Error('Invalid cloud file size');
+    async function uploadCloud(file,input,decode,release,layer) {
+      const packed = new Uint8Array(await file.arrayBuffer());
+      if (packed.length < size**3/8 || packed.length > size**3*8 + size**3/8) {
+        throw new Error('Invalid cloud file size');
+      }
+      bytes(input(packed.length),packed.length).set(packed);
+      const ptr = decode();
+      if (!ptr) throw new Error('Invalid cloud volume');
+      device.queue.writeTexture({texture:cloud,origin:[0,0,layer*size]},bytes(ptr,size**3*8),
+        {bytesPerRow:size*8,rowsPerImage:size},[size,size,size]);
+      release();
     }
-    bytes(g.cloud_input(packed.length),packed.length).set(packed);
-    const cloudPtr = g.cloud_decode();
-    if (!cloudPtr) throw new Error('Invalid cloud volume');
-    device.queue.writeTexture({texture:cloud},bytes(cloudPtr,size**3*8),
-      {bytesPerRow:size*8,rowsPerImage:size},[size,size,size]);
-    g.cloud_release();
+    await uploadCloud(cloudFile,g.cloud_input,g.cloud_decode,g.cloud_release,0);
+    await uploadCloud(domeFile,g.dome_input,g.dome_decode,g.dome_release,1);
     const sampler = device.createSampler({minFilter:'linear',magFilter:'linear'});
     const edge = g.tile_size(), levels = g.tile_levels();
     const tile = device.createTexture({

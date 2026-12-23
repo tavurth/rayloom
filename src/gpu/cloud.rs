@@ -60,6 +60,10 @@ pub(crate) fn pack(data: &[glam::Vec4]) -> Vec<[u16; 4]> {
 }
 
 pub(crate) fn save_volume(out: &std::path::Path, texels: &[[u16; 4]]) -> std::io::Result<()> {
+    save_named(out, "stanford-bunny.cloud", texels)
+}
+
+pub(crate) fn save_named(out: &std::path::Path, name: &str, texels: &[[u16; 4]]) -> std::io::Result<()> {
     let mut bytes = vec![0u8; texels.len() / 8];
     for (i, texel) in texels.iter().enumerate() {
         if *texel != [0; 4] {
@@ -71,7 +75,7 @@ pub(crate) fn save_volume(out: &std::path::Path, texels: &[[u16; 4]]) -> std::io
     }
     let (dense, _) = crate::game::clouds::unpack(&bytes).expect("invalid cloud encoding");
     assert!(dense.chunks_exact(8).zip(texels).all(|(a, b)| a == b.map(u16::to_le_bytes).as_flattened()));
-    std::fs::write(out.join("stanford-bunny.cloud"), bytes)
+    std::fs::write(out.join(name), bytes)
 }
 
 impl Cloud {

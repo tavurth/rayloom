@@ -35,8 +35,10 @@ const KEYS: &[KeyCode] = &[
 thread_local! {
     static GAME: RefCell<Game> = RefCell::new(Game::default());
     static FRAME: RefCell<frame::Uniforms> = RefCell::new(frame::EMPTY);
-    static SUPPORT: std::cell::Cell<game::clouds::Support> = const { std::cell::Cell::new(game::clouds::FULL) };
+    static SUPPORT: std::cell::Cell<game::clouds::Support> = const { std::cell::Cell::new(game::clouds::FULL[0]) };
+    static DOME_SUPPORT: std::cell::Cell<game::clouds::Support> = const { std::cell::Cell::new(game::clouds::FULL[1]) };
     static CLOUD: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
+    static DOME: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
     static TILE: Vec<u8> = game::glaze::tile();
     static SHADER: String = format!("{}\n{}", include_str!("../src/gpu/screen.wgsl"), frame::shader());
 }
@@ -63,6 +65,29 @@ pub fn cloud_decode() -> *const u8 {
 #[unsafe(no_mangle)]
 pub fn cloud_release() {
     CLOUD.with_borrow_mut(|data| *data = Vec::new());
+}
+
+#[unsafe(no_mangle)]
+pub fn dome_input(len: usize) -> *mut u8 {
+    DOME.with_borrow_mut(|data| {
+        data.resize(len, 0);
+        data.as_mut_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub fn dome_decode() -> *const u8 {
+    DOME.with_borrow_mut(|data| {
+        let Some((volume, support)) = game::clouds::unpack(data) else { return std::ptr::null() };
+        DOME_SUPPORT.set(support);
+        *data = volume;
+        data.as_ptr()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub fn dome_release() {
+    DOME.with_borrow_mut(|data| *data = Vec::new());
 }
 
 #[unsafe(no_mangle)]
@@ -117,7 +142,8 @@ pub fn draw(dt: f32, width: u32, height: u32) -> *const frame::Uniforms {
     GAME.with_borrow_mut(|g| {
         g.advance(dt);
         FRAME.with(|buf| {
-            *buf.borrow_mut() = g.uniforms(width.max(1), height.max(1), &SUPPORT.get());
+            let support = [SUPPORT.get(), DOME_SUPPORT.get()];
+            *buf.borrow_mut() = g.uniforms(width.max(1), height.max(1), &support);
             buf.as_ptr()
         })
     })
