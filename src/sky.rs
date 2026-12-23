@@ -1,6 +1,10 @@
 //! Deterministic synthetic sky clouds and a fixed scalar lighting basis.
 //! Density and empty-space hierarchy are independent of lighting. Hosts supply
-//! pre-lit samples and retain textures, bindings and source colours.
+//! pre-lit samples and retain textures, bindings and source colours; [`bake`]
+//! builds those samples from a density grid through the shared transmittance.
+
+mod lit;
+pub use lit::{bake, bake_sample, trilinear};
 
 use crate::volume::{
     RaySegment, SampleRequest, SegmentCursor, VOLUME_EMPTY, VolumeIntegral, VolumeSample, accumulate_weighted,
@@ -11,6 +15,7 @@ use crate::volume::{
 pub enum CloudKind {
     Stratus,
     Cumulus,
+    Congestus,
     Dome,
     Cumulonimbus,
 }
@@ -34,6 +39,11 @@ impl SkyBasis {
         let direction = normalize(toward_source);
         let sun = dot(direction, self.sun_toward).max(0.).powi(self.direct_lobe_power as i32);
         [sun, 0.41 + 0.38 * direction[1], 1.]
+    }
+
+    /// The normalized direction toward the sun.
+    pub fn sun_toward(&self) -> [f32; 3] {
+        self.sun_toward
     }
 }
 
@@ -71,6 +81,7 @@ impl Cloud {
                     densities.push(match kind {
                         CloudKind::Stratus => stratus(p, seed),
                         CloudKind::Cumulus => cumulus(p, seed),
+                        CloudKind::Congestus => congestus(p, seed),
                         CloudKind::Dome => dome(p, seed),
                         CloudKind::Cumulonimbus => cumulonimbus(p, seed),
                     });
@@ -276,25 +287,100 @@ fn dome(p: [f32; 3], seed: u32) -> f32 {
 
 /// A towering cumulonimbus with a narrow rising body and a broad anvil.
 /// Normalized Y = 0.5 is the floor and Y = 1 is the top of the anvil.
+/// Two noise scales billow the tower's surface into cauliflower lumps, the
+/// anvil's noise is stretched sideways into fibres, and the base and top
+/// fade in over noise-varying heights so their edges stay ragged.
 fn cumulonimbus(p: [f32; 3], seed: u32) -> f32 {
     let height = (p[1] - 0.5) * 2.;
     if !(0. ..=1.).contains(&height) {
         return 0.;
     }
-    let billow = fbm([p[0] * 5., height * 3.5, p[2] * 5.], seed);
-    let wisps = fbm([p[0] * 11. + height * 2., height * 8. - p[2] * 3., p[2] * 11. + 4.7], seed ^ 0x68bc21eb);
-    let anvil_t = ((height - 0.60) / 0.20).clamp(0., 1.);
+    let billow = fbm([p[0] * 4., height * 2.6, p[2] * 4.], seed);
+    let lumps = fbm([p[0] * 9. + height * 1.5, height * 6., p[2] * 9. - 2.3], seed ^ 0x68bc21eb);
+    let fibre = fbm([p[0] * 2.2, height * 9., p[2] * 7. + 4.7], seed ^ 0x1b873593);
+    let anvil_t = ((height - 0.58) / 0.22).clamp(0., 1.);
     let anvil = anvil_t * anvil_t * (3. - 2. * anvil_t);
-    let tower_radius = 0.18 + 0.06 * (1. - height);
-    let radius = tower_radius + (0.48 - tower_radius) * anvil + (billow - 0.5) * 0.08;
+    let tower_radius = 0.17 + 0.05 * (1. - height);
+    let billows = (billow - 0.5) * 0.10 + (lumps - 0.5) * 0.05;
+    let radius = tower_radius + (0.46 - tower_radius) * anvil + billows * (1. - 0.5 * anvil) + (fibre - 0.5) * 0.06 * anvil;
     let dx = p[0] - (0.5 + 0.06 * height);
     let dz = p[2] - (0.5 - 0.03 * height);
     let radial = (dx * dx + dz * dz).sqrt();
-    let horizontal = ((radius - radial) / 0.045).clamp(0., 1.);
-    let base = (height / 0.08).clamp(0., 1.);
-    let top = ((1. - height) / 0.06).clamp(0., 1.);
-    let body = 1. - 0.35 * anvil;
-    0.18 * horizontal * base * top * body * (0.25 + 0.75 * billow) * (0.75 + 0.25 * wisps)
+    let edge = 0.03 + 0.05 * lumps;
+    let horizontal = ((radius - radial) / edge).clamp(0., 1.);
+    let base = (height / (0.05 + 0.06 * billow)).clamp(0., 1.);
+    let top = ((1. - height) / (0.04 + 0.05 * fibre)).clamp(0., 1.);
+    let body = 1. - 0.30 * anvil;
+    let core = 0.30 + 0.70 * (1. - (radial / radius.max(1e-3)).min(1.));
+    0.20 * horizontal * base * top * body * core * (0.55 + 0.45 * billow) * (0.80 + 0.20 * lumps)
+}
+
+/// A towering cumulus: a flat ragged base, a wide mound of rounded
+/// cauliflower lobes with a few taller turrets, and no anvil. Normalized
+/// Y = 0.5 is the floor. The core is dense and the edges billow softly;
+/// a border fade keeps the grid boundary clean.
+fn congestus(p: [f32; 3], seed: u32) -> f32 {
+    const LOBES: [([f32; 3], [f32; 3]); 7] = [
+        ([0.50, 0.68, 0.50], [0.30, 0.20, 0.28]),
+        ([0.30, 0.72, 0.46], [0.16, 0.17, 0.15]),
+        ([0.70, 0.645, 0.54], [0.17, 0.115, 0.16]),
+        ([0.465, 0.83, 0.50], [0.145, 0.12, 0.13]),
+        ([0.48, 0.62, 0.68], [0.15, 0.12, 0.13]),
+        ([0.55, 0.63, 0.32], [0.14, 0.12, 0.13]),
+        ([0.22, 0.60, 0.55], [0.10, 0.09, 0.10]),
+    ];
+    if p[1] < 0.5 {
+        return 0.;
+    }
+    // Start at negative infinity: seeding the max-reduction with 0 would pin
+    // the field at zero outside every lobe, leaving the noise band open
+    // across the whole grid as a fog box.
+    let mut field = f32::NEG_INFINITY;
+    for (centre, radii) in LOBES {
+        let q: [f32; 3] = std::array::from_fn(|axis| (p[axis] - centre[axis]) / radii[axis]);
+        field = field.max(1. - dot(q, q).sqrt());
+    }
+    // Displace the shared envelope in grid-independent coordinates. Keep
+    // the interior continuous and leave genuine vacuum outside the fringe.
+    if field < -0.48 {
+        return 0.;
+    }
+    let warp = p.map(|x| x * 5.);
+    let q: [f32; 3] = std::array::from_fn(|i| {
+        p[i] + 0.085 * (fbm(warp, seed ^ [17, 43, 97][i]) - 0.5)
+    });
+    let plume = fbm(q.map(|x| x * 7.), seed ^ 0x68bc21eb);
+    let curl = fbm(q.map(|x| x * 23.), seed ^ 0x1b873593);
+    // Nested rounded cells break the silhouette into turrets and scallops.
+    // They share the plume displacement, so smaller lobes follow larger ones.
+    let coarse = billows(q, 9., seed);
+    let fine = billows(q, 21., seed ^ 0x7feb352d);
+    let edge = field + 0.88 * (plume - 0.5) + 0.48 * (coarse - 0.5)
+        + 0.26 * (fine - 0.5) + 0.46 * (curl - 0.5);
+    let cover = (edge * 5.).clamp(0., 1.) * ((field + 0.48) * 5.).clamp(0., 1.);
+    let base = ((p[1] - 0.5) * 30. - 0.85 * curl).clamp(0., 1.);
+    let top = ((1. - p[1]) * 28.).clamp(0., 1.);
+    0.34 * cover * base * top * (0.28 + plume) * (0.45 + curl)
+}
+
+// Distance to the nearest jittered cell centre, with a smooth crown.
+fn billows(p: [f32; 3], frequency: f32, seed: u32) -> f32 {
+    let q = p.map(|x| x * frequency);
+    let [i, j, k] = q.map(|v| v.floor() as i32);
+    let mut nearest = 1.;
+    for x in i - 1..=i + 1 {
+        for y in j - 1..=j + 1 {
+            for z in k - 1..=k + 1 {
+                let cell = [x, y, z];
+                let delta = std::array::from_fn(|axis| {
+                    let jitter = hash(x, y, z, seed ^ [13, 79, 151][axis]);
+                    q[axis] - cell[axis] as f32 - (0.12 + 0.76 * jitter)
+                });
+                nearest = f32::min(nearest, dot(delta, delta));
+            }
+        }
+    }
+    1. - 1.8 * nearest
 }
 
 fn stratus(p: [f32; 3], seed: u32) -> f32 {
@@ -335,7 +421,7 @@ fn cumulus(p: [f32; 3], seed: u32) -> f32 {
     if p[1] < BASE {
         return 0.;
     }
-    let mut field = 0f32;
+    let mut field = f32::NEG_INFINITY;
     for (centre, radii) in BLOBS {
         let q: [f32; 3] = std::array::from_fn(|axis| (p[axis] - centre[axis]) / radii[axis]);
         field = field.max(1. - dot(q, q).sqrt());

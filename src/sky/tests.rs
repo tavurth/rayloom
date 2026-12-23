@@ -34,7 +34,7 @@ fn close(actual: impl Into<f64>, expected: impl Into<f64>) {
 
 #[test]
 fn presets_are_deterministic_and_seed_dependent() {
-    for kind in [CloudKind::Stratus, CloudKind::Cumulus, CloudKind::Dome, CloudKind::Cumulonimbus] {
+    for kind in [CloudKind::Stratus, CloudKind::Cumulus, CloudKind::Congestus, CloudKind::Dome, CloudKind::Cumulonimbus] {
         let a = Cloud::new(16, kind, 7);
         let b = Cloud::new(16, kind, 7);
         let c = Cloud::new(16, kind, 8);
@@ -69,6 +69,22 @@ fn dome_has_a_floor_base_and_a_hemispherical_envelope() {
     assert!(dome([0.5, 0.65, 0.5], 7) > 0.);
     assert_eq!(dome([0.99, 0.65, 0.5], 7), 0.);
     let cloud = Cloud::new(16, CloudKind::Dome, 7);
+    assert!(cloud.densities().iter().any(|&density| density > 0.));
+    assert!(cloud.densities().iter().all(|&density| density.is_finite() && density >= 0.));
+}
+
+#[test]
+fn congestus_has_a_flat_base_and_rounded_turrets() {
+    assert_eq!(congestus([0.5, 0.49, 0.5], 7), 0.);
+    assert_eq!(congestus([0.5, 0.5, 0.5], 7), 0.);
+    assert!(congestus([0.5, 0.62, 0.5], 7) > 0.);
+    assert!(congestus([0.52, 0.84, 0.5], 7) > 0.);
+    assert_eq!(congestus([0.5, 1., 0.5], 7), 0.);
+    assert_eq!(congestus([0., 0.7, 0.5], 7), 0.);
+    let core = congestus([0.5, 0.68, 0.5], 7);
+    let haze = congestus([0.9, 0.68, 0.5], 7);
+    assert!(core > haze, "core {core} not denser than edge haze {haze}");
+    let cloud = Cloud::new(16, CloudKind::Congestus, 7);
     assert!(cloud.densities().iter().any(|&density| density > 0.));
     assert!(cloud.densities().iter().all(|&density| density.is_finite() && density >= 0.));
 }
