@@ -94,34 +94,40 @@
       release();
     }
     await uploadCloud(cloudFile,g.cloud_input,g.cloud_decode,g.cloud_release,0);
-    // Deferred room content. Each loader runs at most once, triggered on
-    // first entry to the rooms that show it (arena.rs room ids: mirrors 1,
-    // gallery 2, dome 3, huge hall 4). A failed stream shows a notice but
-    // leaves the rest of the arena playable.
+    // Background room content. Each loader runs once and retries after a
+    // failure; a failed stream shows a notice but leaves the rest of the
+    // arena playable. Uploads land straight into the bound textures, so each
+    // part displays as soon as it is ready, wherever the player is.
     let storm = null, fields = null;
     const stream = error => notice(String(error?.message ?? error));
     function loadStorm() {
-      return storm ??= (async () => {
-        const file = await cached('models/storm-cumulus.cloud');
-        if (!file.ok) throw new Error('Missing storm cloud');
-        await uploadCloud(file,g.dome_input,g.dome_decode,g.dome_release,1);
-      })().catch(stream);
+      if (!storm) {
+        storm = (async () => {
+          const file = await cached('models/storm-cumulus.cloud');
+          if (!file.ok) throw new Error('Missing storm cloud');
+          await uploadCloud(file,g.dome_input,g.dome_decode,g.dome_release,1);
+        })().catch(error => { storm = null; stream(error); });
+      }
+      return storm;
     }
     function loadFields() {
-      return fields ??= (async () => {
-        const names = ['models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf'];
-        if (names.length !== fieldCount) throw new Error('Wrong number of gallery models');
-        const models = await Promise.all(names.map(cached));
-        if (models.some(m => !m.ok)) throw new Error('Missing gallery distance field');
-        const data = await Promise.all(models.map(m => m.arrayBuffer()));
-        const field = bytes(g.field_ptr(),size**3 * fieldCount);
-        data.forEach((block,i) => {
-          if (block.byteLength !== size**3) throw new Error('Invalid gallery volume size');
-          field.set(new Uint8Array(block),i*size**3);
-        });
-        device.queue.writeTexture({texture:volume},field,
-          {bytesPerRow:size,rowsPerImage:size},[size,size,size*fieldCount]);
-      })().catch(stream);
+      if (!fields) {
+        fields = (async () => {
+          const names = ['models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf'];
+          if (names.length !== fieldCount) throw new Error('Wrong number of gallery models');
+          const models = await Promise.all(names.map(cached));
+          if (models.some(m => !m.ok)) throw new Error('Missing gallery distance field');
+          const data = await Promise.all(models.map(m => m.arrayBuffer()));
+          const field = bytes(g.field_ptr(),size**3 * fieldCount);
+          data.forEach((block,i) => {
+            if (block.byteLength !== size**3) throw new Error('Invalid gallery volume size');
+            field.set(new Uint8Array(block),i*size**3);
+          });
+          device.queue.writeTexture({texture:volume},field,
+            {bytesPerRow:size,rowsPerImage:size},[size,size,size*fieldCount]);
+        })().catch(error => { fields = null; stream(error); });
+      }
+      return fields;
     }
     const sampler = device.createSampler({minFilter:'linear',magFilter:'linear'});
     const edge = g.tile_size(), levels = g.tile_levels();
@@ -156,7 +162,9 @@
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       const uniforms = bytes(g.draw(dt,width,height),g.frame_len());
-      // Stream each room's content on first entry; the court (0) needs none.
+      // Room entry (arena.rs ids: mirrors 1, gallery 2, dome 3, huge hall 4)
+      // is a backup trigger for anything the background stream has not
+      // started or that failed; the court (0) needs no extra content.
       const room = g.room();
       if (room === 3 || room === 4) loadStorm();
       if (room === 1 || room === 2 || room === 4) loadFields();
@@ -185,6 +193,11 @@
       const score = g.score() === 3 ? 'Clear! 3 / 3' : 'Gold ' + g.score() + ' / 3';
       if (el('score').textContent !== score) el('score').textContent = score;
     };
+    // The page is up: stream the remaining room content in the background so
+    // it is ready before the player walks there, without delaying the first
+    // frame. Room entry remains a backup trigger for anything not started.
+    loadStorm();
+    loadFields();
   }
 
   function focus() { canvas.focus({preventScroll:true}); }

@@ -126,16 +126,19 @@ const reduced = setup('reduced');
 await reduced.visible(true);
 assert.equal(reduced.requests,0);
 await reduced.elements.launch.onclick({pointerType:'touch'});
-assert.equal(reduced.requests,2);
+// The court's two files are awaited up front; the other four stream in the
+// background during init, so all six are requested by the time launch returns.
+assert.equal(reduced.requests,6);
 assert.ok(reduced.cloud);
-assert.deepEqual(reduced.cloudLayers,[0]);
-assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud']);
+await new Promise(resolve => setTimeout(resolve,20));
+assert.deepEqual(reduced.cloudLayers,[0,64]);
+assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud','models/storm-cumulus.cloud','models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf']);
 assert.ok(!reduced.document.pointerLockElement);
 
 const denied = setup('denied');
 const preview = denied.visible(true);
 await Promise.all([preview,denied.elements.launch.onclick()]);
-assert.equal(denied.requests,2);
+assert.equal(denied.requests,6);
 assert.ok(denied.elements.cover.hidden && !denied.document.pointerLockElement);
 denied.tick(10);
 const drag = {pointerId:2,button:0,clientX:30,clientY:30};
@@ -257,18 +260,24 @@ assert.equal(cadence.textContent,'');
 state.elements['close-game'].onclick();
 assert.ok(!cover.hidden && !state.elements.player.hidden && state.elements.player.inert);
 await launch.onclick();
-assert.equal(state.requests,2);
+assert.equal(state.requests,6);
 state.lose('simulated device loss');
 await new Promise(resolve => setImmediate(resolve));
 assert.ok(!fallback.hidden && !cover.hidden && state.elements.player.hidden);
 assert.ok(!state.document.pointerLockElement);
-// Room content streams on first entry: only the court's files load up
-// front; walking into the left room fetches the storm cloud, while the
-// gallery fields stay unfetched until their own room is entered.
+// Room content streams in the background as soon as the page is up: the
+// court's two files are requested first and awaited, the other four follow
+// during init, and each part displays as soon as its upload lands. Walking
+// into a room triggers no new fetches because everything already streamed.
 const streaming = setup('stream');
 await streaming.visible(true);
 await streaming.elements.launch.onclick();
-assert.equal(streaming.requests,2);
+assert.deepEqual(streaming.files.slice(0,2),['arena.wasm','models/stanford-bunny.cloud'],'court files requested first');
+await new Promise(resolve => setTimeout(resolve,20));
+assert.equal(streaming.requests,6);
+assert.ok(streaming.files.includes('models/storm-cumulus.cloud'),'storm cloud streamed in the background');
+assert.ok(streaming.files.includes('models/roman.sdf'),'gallery fields streamed in the background');
+assert.deepEqual(streaming.cloudLayers,[0,64],'both cloud layers uploaded without walking anywhere');
 const key = (code,down) => streaming.elements.court.onkeydown({
   code, type:down ? 'keydown' : 'keyup', preventDefault:noop, repeat:false,
   altKey:false, metaKey:false, ctrlKey:false, shiftKey:false
@@ -284,8 +293,5 @@ key('KeyA',true);
 for (let i = 0; i < 60 && room() === 0; i++) step(0.25);
 key('KeyA',false);
 assert.equal(room(),3,'walked through the door into the left room');
-await new Promise(resolve => setTimeout(resolve,20));
-assert.ok(streaming.files.includes('models/storm-cumulus.cloud'),'storm cloud streamed on entry');
-assert.deepEqual(streaming.cloudLayers,[0,64],'storm uploaded to layer 1');
-assert.ok(!streaming.files.includes('models/roman.sdf'),'gallery fields not fetched yet');
+assert.equal(streaming.requests,6,'room entry triggers no new fetches');
 console.log('Header preview, mobile defaults and scaling, pointer lock, drag, fallbacks, frame pacing, sliders, pause and device loss passed');
