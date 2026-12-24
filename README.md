@@ -14,7 +14,7 @@ Kick balls into a room of mirrors and walk through a cloud shaped like the Stanf
 
 <a href="https://tavurth.github.io/rayloom/">
   <img src="docs/figures/cloud-court.png" width="49%" alt="Play Rayloom on the court with glass balls and a cloud rabbit">
-  <img src="docs/figures/cloud-gallery.png" width="49%" alt="Explore the mirrored gallery with jade, porcelain and cloud rabbits">
+  <img src="docs/figures/cloud-gallery.png" width="49%" alt="Explore the mirrored gallery with jade and porcelain statues">
 </a>
 
 ## What got faster
@@ -58,7 +58,7 @@ cargo run --locked --release --features gpu -- --spin --shells
 ```
 
 Press **G** for the arena, **S** for the rear mirror room, **A** for the left
-cumulonimbus and **D** or **J** for the right jade gallery. **Tab** opens the
+storm cumulus and **D** or **J** for the right jade gallery. **Tab** opens the
 sliders. **N** shuffles the extra balls and lights.
 For a short CPU-only example try `cargo run --locked --release -- --glass target/rayloom 256 8`.
 Full benchmark settings take longer. The built-in scenes need no external models.
@@ -334,8 +334,8 @@ On the [web](https://tavurth.github.io/rayloom/), select **Play arena**.
 In the native viewer press **G**. Walk through the white rabbit to the
 right of the goal. **A** enters the left room and its storm cumulus.
 The storm uses nested billows and a turbulent boundary. Its sky and two sun
-responses share a single offline scattering solve in the same 128³ format
-as the court rabbit. A directional lobe approximates the first scattering
+responses share a single offline scattering solve in the same shared 64³
+atlas format as the court rabbit. A directional lobe approximates the first scattering
 event for a fraction of the two sunlight responses. The remaining response
 stays diffuse. The storm also casts a baked shadow on the floor. Its atlas
 reserves the bottom row of each Z slice for the three light losses, sampled
@@ -360,12 +360,15 @@ cargo run --locked --release --features gpu -- --bake-cloud target/rayloom
 The first command rotates the sky and camera independently. The next
 two draw the experimental cloud on CPU and GPU. The last regenerates both
 game volumes: the bunny with 28% of the experimental extinction and the
-left cumulonimbus from the deterministic `Cumulonimbus` preset with fixed
-pre-lit arena responses. The game loads the copies in
-[docs/models](docs/models/LICENSE.txt). The bunny's 4,278,744 bytes and the
-left cloud's 2,798,256 bytes each contain one occupancy bit per voxel and
-eight bytes per stored sample. All five rabbits share layer 0's 16 MiB
-texture; the cumulonimbus uses layer 1, making a 32 MiB atlas.
+left storm cumulus from the deterministic `Congestus` preset, eroded by
+noise and solved against fixed sky, key and rim patterns. The game loads
+the copies in [docs/models](docs/models/LICENSE.txt). The bunny's 305,904
+bytes and the storm's 133,248 bytes each hold a small header, one occupancy
+bit per voxel of a 64³ grid and four quantized bytes per occupied voxel;
+the bakes run at 128³ and are block-averaged down, combining opacity in the
+extinction domain so the thinner grid keeps the same optical depth. Both
+clouds share one 4 MiB RGBA16F atlas, the bunny on layer 0 and the storm on
+layer 1.
 
 The [arena shader](src/game/clouds.wgsl) clips the march to the occupied
 part of the ray using four horizontal bands. It fetches four samples

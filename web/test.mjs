@@ -23,11 +23,12 @@ for (const [index, name] of ['roman','bust'].entries()) {
   new Uint8Array(g.memory.buffer,fieldPtr+(index+1)*data.length,data.length).set(field);
 }
 const cloud = read('docs/models/stanford-bunny.cloud');
+const cloudBytes = 8*g.cloud_side()**3;
 const input = g.cloud_input(cloud.length);
 new Uint8Array(g.memory.buffer,input,cloud.length).set(cloud);
 const dense = g.cloud_decode();
 assert.ok(dense);
-assert.ok(new Uint8Array(g.memory.buffer,dense,8*data.length).some(x=>x!==0));
+assert.ok(new Uint8Array(g.memory.buffer,dense,cloudBytes).some(x=>x!==0));
 g.cloud_release();
 g.cloud_input(1);
 assert.equal(g.cloud_decode(),0);
@@ -37,7 +38,7 @@ const domeInput = g.dome_input(dome.length);
 new Uint8Array(g.memory.buffer,domeInput,dome.length).set(dome);
 const domeDense = g.dome_decode();
 assert.ok(domeDense);
-assert.ok(new Uint8Array(g.memory.buffer,domeDense,8*data.length).some(x=>x!==0));
+assert.ok(new Uint8Array(g.memory.buffer,domeDense,cloudBytes).some(x=>x!==0));
 g.dome_release();
 g.dome_input(1);
 assert.equal(g.dome_decode(),0);

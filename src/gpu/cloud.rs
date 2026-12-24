@@ -52,30 +52,144 @@ fn row_bounds(side: usize, data: &[glam::Vec4]) -> Vec<[f32; 4]> {
     }
     bounds
 }
-
-// Write the same texture for the arena. Omit vacuum without changing
-// the stored bits, then check the runtime decoder against the dense data.
+// Pack dense responses as RGBA16F texels for the standalone march's own
+// GPU texture (the shared asset files use encode/save_cloud instead).
 pub(crate) fn pack(data: &[glam::Vec4]) -> Vec<[u16; 4]> {
     data.par_iter().map(|v| v.to_array().map(|x| f16::from_f32(x).to_bits())).collect()
 }
 
-pub(crate) fn save_volume(out: &std::path::Path, texels: &[[u16; 4]]) -> std::io::Result<()> {
-    save_named(out, "stanford-bunny.cloud", texels)
-}
-
-pub(crate) fn save_named(out: &std::path::Path, name: &str, texels: &[[u16; 4]]) -> std::io::Result<()> {
-    let mut bytes = vec![0u8; texels.len() / 8];
-    for (i, texel) in texels.iter().enumerate() {
-        if *texel != [0; 4] {
-            bytes[i / 8] |= 1 << (i % 8);
-            for channel in texel {
-                bytes.extend(channel.to_le_bytes());
+// Block-average a baked volume from `side` down to CLOUD_SIDE. Opacity is
+// combined in the extinction domain, not averaged: one destination step
+// covers `factor` source steps, so w_new = 1-exp(-factor*mean(-ln(1-w_i)))
+// preserves transmittance, and the premultiplied RGB scales by the same
+// ratio as w to keep each texel's light-per-opacity ratio. With `floor_row`,
+// destination row y=0 averages source row y=0 in XZ only (its channels are
+// area light losses, not premultiplied responses), and source row 1 must be
+// vacuum (the storm's medium starts at the normalized mid row).
+fn block_transform(side: usize, data: &[glam::Vec4], floor_row: bool) -> (Vec<glam::Vec4>, Vec<bool>) {
+    use crate::game::clouds::CLOUD_SIDE;
+    assert_eq!(data.len(), side.pow(3));
+    assert_eq!(side % CLOUD_SIDE, 0);
+    let factor = side / CLOUD_SIDE;
+    let mut small = vec![glam::Vec4::ZERO; CLOUD_SIDE.pow(3)];
+    let mut occupied = vec![false; CLOUD_SIDE.pow(3)];
+    for z in 0..CLOUD_SIDE {
+        for y in 0..CLOUD_SIDE {
+            for x in 0..CLOUD_SIDE {
+                let projection = floor_row && y == 0;
+                let y0 = if projection { 0 } else { y * factor };
+                let rows = if projection { 1 } else { factor };
+                let mut sum = glam::Vec4::ZERO;
+                let mut sigma = 0f32;
+                let mut count = 0u32;
+                for dz in 0..factor {
+                    for dy in 0..rows {
+                        for dx in 0..factor {
+                            let i = (x * factor + dx) + side * ((y0 + dy) + side * (z * factor + dz));
+                            let v = data[i];
+                            if v != glam::Vec4::ZERO {
+                                occupied[x + CLOUD_SIDE * (y + CLOUD_SIDE * z)] = true;
+                            }
+                            sum += v;
+                            sigma += -(1. - v.w.clamp(0., 1.)).ln();
+                            count += 1;
+                        }
+                    }
+                }
+                let j = x + CLOUD_SIDE * (y + CLOUD_SIDE * z);
+                if projection {
+                    small[j] = sum / count as f32;
+                } else {
+                    let w_avg = sum.w / count as f32;
+                    let w_new = 1. - (-(factor as f32) * sigma / count as f32).exp();
+                    let scale = if w_avg > 0. { w_new / w_avg } else { 0. };
+                    small[j] = glam::Vec4::new(
+                        sum.x * scale / count as f32,
+                        sum.y * scale / count as f32,
+                        sum.z * scale / count as f32,
+                        w_new,
+                    );
+                }
             }
         }
     }
+    if floor_row {
+        assert!(data[side * side..2 * side * side].iter().all(|v| *v == glam::Vec4::ZERO),
+            "floor-row atlas must keep source row 1 vacuum");
+    }
+    (small, occupied)
+}
+
+// Encode a baked volume for the shared asset: block-average `data` from
+// `side` down to CLOUD_SIDE, mark a destination voxel occupied when any
+// source texel in its block is nonzero, then store a header, one occupancy
+// bit per voxel and four quantized bytes per occupied voxel.
+pub(crate) fn encode(side: usize, data: &[glam::Vec4], floor_row: bool) -> Vec<u8> {
+    use crate::game::clouds::CLOUD_SIDE;
+    let (small, occupied) = block_transform(side, data, floor_row);
+    let mut max = [0f32; 4];
+    for (i, v) in small.iter().enumerate() {
+        if !occupied[i] {
+            continue;
+        }
+        for c in 0..4 {
+            assert!(v[c] >= 0., "cloud channels are non-negative");
+            max[c] = max[c].max(v[c]);
+        }
+    }
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"CLD2");
+    bytes.extend_from_slice(&(CLOUD_SIDE as u32).to_le_bytes());
+    bytes.extend_from_slice(&(floor_row as u32).to_le_bytes());
+    for m in max {
+        bytes.extend_from_slice(&m.to_le_bytes());
+    }
+    let mask_at = bytes.len();
+    bytes.resize(mask_at + CLOUD_SIDE.pow(3) / 8, 0);
+    for (i, v) in small.iter().enumerate() {
+        if !occupied[i] {
+            continue;
+        }
+        bytes[mask_at + i / 8] |= 1 << (i % 8);
+        for c in 0..4 {
+            let q = if max[c] > 0. { (v[c] / max[c] * 255.).round().clamp(0., 255.) as u8 } else { 0 };
+            bytes.push(q);
+        }
+    }
+    bytes
+}
+
+/// Write an encoded asset and check the runtime decoder against the
+/// block-transformed source within one quantization step per channel.
+pub(crate) fn save_cloud(
+    out: &std::path::Path,
+    name: &str,
+    side: usize,
+    data: &[glam::Vec4],
+    floor_row: bool,
+) -> std::io::Result<()> {
+    let bytes = encode(side, data, floor_row);
     let (dense, _) = crate::game::clouds::unpack(&bytes).expect("invalid cloud encoding");
-    assert!(dense.chunks_exact(8).zip(texels).all(|(a, b)| a == b.map(u16::to_le_bytes).as_flattened()));
+    let n = crate::game::clouds::CLOUD_SIDE;
+    assert_eq!(dense.len(), n * n * n * 8);
+    let (small, _) = block_transform(side, data, floor_row);
+    let mut worst = [0f32; 4];
+    for (i, expected) in small.iter().enumerate() {
+        for c in 0..4 {
+            let bits = u16::from_le_bytes([dense[i * 8 + 2 * c], dense[i * 8 + 2 * c + 1]]);
+            let value = half::f16::from_bits(bits).to_f32();
+            worst[c] = worst[c].max((value - expected[c]).abs());
+        }
+    }
+    for c in 0..4 {
+        let step = small.iter().map(|v| v[c]).fold(0f32, f32::max) / 255.;
+        assert!(worst[c] <= step / 2. + 1e-3, "channel {c} decode error {} over half-step {}", worst[c], step / 2.);
+    }
     std::fs::write(out.join(name), bytes)
+}
+
+pub(crate) fn save_volume(out: &std::path::Path, side: usize, data: &[glam::Vec4]) -> std::io::Result<()> {
+    save_cloud(out, "stanford-bunny.cloud", side, data, false)
 }
 
 impl Cloud {

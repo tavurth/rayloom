@@ -167,21 +167,18 @@ fn viewer_frames() {
     assert_ne!(menu, save("shuffle"));
     // Two disconnected sheets, one voxel thick, straddle band edges.
     // Include corners, byte boundaries and a completely empty band.
-    let side = game::gallery::SIZE;
-    let mut packed = vec![0u8; side.pow(3) / 8];
+    let side = game::clouds::CLOUD_SIDE;
+    let mut voxels = Vec::new();
     for z in 0..side {
         for y in 0..side {
             for x in 0..side {
                 if (x == z && y < side / 2) || (z == side - 1 && y >= 3 * side / 4) {
-                    let i = x + side * (y + side * z);
-                    packed[i / 8] |= 1 << (i % 8);
-                    for v in [0.15, 0.01, 0.02, 0.6] {
-                        packed.extend(half::f16::from_f32(v).to_le_bytes());
-                    }
+                    voxels.push((x + side * (y + side * z), [255, 255, 255, 255]));
                 }
             }
         }
     }
+    let packed = game::clouds::file_from_sparse(side, [0.15, 0.01, 0.02, 0.6], &voxels);
     let sheets = game::Court::with_volume(device, queue, format, &packed);
     let pose = game::Game::default();
     sheets.draw(device, queue, &target, size, &pose);

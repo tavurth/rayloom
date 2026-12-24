@@ -101,6 +101,12 @@ pub fn field_size() -> usize {
     game::gallery::SIZE
 }
 
+/// The shared cloud atlas side (both layers), for the page's texture sizes.
+#[unsafe(no_mangle)]
+pub fn cloud_side() -> u32 {
+    game::clouds::CLOUD_SIDE as u32
+}
+
 #[unsafe(no_mangle)]
 pub fn tile_ptr() -> *const u8 {
     TILE.with(|tile| tile.as_ptr())
@@ -179,6 +185,13 @@ pub fn secondary_limit() -> u32 {
 #[unsafe(no_mangle)]
 pub fn score() -> usize {
     GAME.with_borrow(Game::score)
+}
+
+/// The room containing the eye (arena.rs: court 0, mirrors 1, gallery 2,
+/// dome 3, huge hall 4), so the page can stream room content on entry.
+#[unsafe(no_mangle)]
+pub fn room() -> u32 {
+    GAME.with_borrow(|g| g.room() as u32)
 }
 #[unsafe(no_mangle)]
 pub fn look(dx: f64, dy: f64) {

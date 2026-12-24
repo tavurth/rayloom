@@ -58,9 +58,9 @@ function setup(mode,{touch=false,dpr=1}={}) {
           state.mips = (state.mips ?? 0) + 1;
           return;
         }
-        if (layout.bytesPerRow === 8*128) {
-          assert.equal(data.length,8*128**3);
-          assert.deepEqual([...size],[128,128,128]);
+        if (layout.bytesPerRow === 8*64) {
+          assert.equal(data.length,8*64**3);
+          assert.deepEqual([...size],[64,64,64]);
           state.cloud = true;
           (state.cloudLayers ??= []).push(origin?.[2] ?? 0);
           return;
@@ -96,7 +96,8 @@ function setup(mode,{touch=false,dpr=1}={}) {
     document,
     navigator:{gpu:mode === 'unsupported' ? null : gpu},
     fetch:async (name,options) => {
-      assert.equal(options?.cache,'no-store');
+      if (name === 'arena.wasm') assert.equal(options?.cache,'no-store');
+      else assert.equal(options?.cache,undefined,'models revalidate instead of bypassing cache');
       state.requests++;
       state.files.push(name);
       return {ok:true,arrayBuffer:async () => read(name)};
@@ -125,16 +126,16 @@ const reduced = setup('reduced');
 await reduced.visible(true);
 assert.equal(reduced.requests,0);
 await reduced.elements.launch.onclick({pointerType:'touch'});
-assert.equal(reduced.requests,6);
+assert.equal(reduced.requests,2);
 assert.ok(reduced.cloud);
-assert.deepEqual(reduced.cloudLayers,[0,128]);
-assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud','models/storm-cumulus.cloud','models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf']);
+assert.deepEqual(reduced.cloudLayers,[0]);
+assert.deepEqual(reduced.files,['arena.wasm','models/stanford-bunny.cloud']);
 assert.ok(!reduced.document.pointerLockElement);
 
 const denied = setup('denied');
 const preview = denied.visible(true);
 await Promise.all([preview,denied.elements.launch.onclick()]);
-assert.equal(denied.requests,6);
+assert.equal(denied.requests,2);
 assert.ok(denied.elements.cover.hidden && !denied.document.pointerLockElement);
 denied.tick(10);
 const drag = {pointerId:2,button:0,clientX:30,clientY:30};
@@ -256,9 +257,35 @@ assert.equal(cadence.textContent,'');
 state.elements['close-game'].onclick();
 assert.ok(!cover.hidden && !state.elements.player.hidden && state.elements.player.inert);
 await launch.onclick();
-assert.equal(state.requests,6);
+assert.equal(state.requests,2);
 state.lose('simulated device loss');
 await new Promise(resolve => setImmediate(resolve));
 assert.ok(!fallback.hidden && !cover.hidden && state.elements.player.hidden);
 assert.ok(!state.document.pointerLockElement);
+// Room content streams on first entry: only the court's files load up
+// front; walking into the left room fetches the storm cloud, while the
+// gallery fields stay unfetched until their own room is entered.
+const streaming = setup('stream');
+await streaming.visible(true);
+await streaming.elements.launch.onclick();
+assert.equal(streaming.requests,2);
+const key = (code,down) => streaming.elements.court.onkeydown({
+  code, type:down ? 'keydown' : 'keyup', preventDefault:noop, repeat:false,
+  altKey:false, metaKey:false, ctrlKey:false, shiftKey:false
+});
+let now = 0;
+const step = seconds => { now += seconds * 1000; streaming.tick(now); };
+const room = () => streaming.frame[streaming.frame.length - 2];
+step(0.1);
+key('KeyW',true);
+for (let i = 0; i < 60 && streaming.frame[2] > 0.5; i++) step(0.25);
+key('KeyW',false);
+key('KeyA',true);
+for (let i = 0; i < 60 && room() === 0; i++) step(0.25);
+key('KeyA',false);
+assert.equal(room(),3,'walked through the door into the left room');
+await new Promise(resolve => setTimeout(resolve,20));
+assert.ok(streaming.files.includes('models/storm-cumulus.cloud'),'storm cloud streamed on entry');
+assert.deepEqual(streaming.cloudLayers,[0,64],'storm uploaded to layer 1');
+assert.ok(!streaming.files.includes('models/roman.sdf'),'gallery fields not fetched yet');
 console.log('Header preview, mobile defaults and scaling, pointer lock, drag, fallbacks, frame pacing, sliders, pause and device loss passed');

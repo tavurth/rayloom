@@ -704,7 +704,7 @@ fn cloud_room_wall_flicker_probe() {
     let models = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/models");
     let bunny = std::fs::read(models.join("stanford-bunny.cloud")).unwrap();
     let old_dome = std::fs::read(out.join("synthetic-dome-old.cloud")).unwrap();
-    let no_clouds = vec![0u8; gallery::BYTES / 8];
+    let no_clouds = clouds::empty_file();
     let courts = [
         ("new", Court::new(device, queue, format)),
         ("empty", Court::with_volume(device, queue, format, &bunny)),

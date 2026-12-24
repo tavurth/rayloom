@@ -167,6 +167,12 @@ impl Game {
         self.balls.iter().filter(|b| b.radius == 0.).count()
     }
 
+    /// The room containing the eye, so hosts can stream room content
+    /// (the storm cloud, the gallery fields) only when it is needed.
+    pub(crate) fn room(&self) -> usize {
+        arena::room_index(self.player.eye)
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn title(&self) -> String {
         if self.panel.open {

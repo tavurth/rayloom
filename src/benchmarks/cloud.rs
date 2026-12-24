@@ -169,7 +169,7 @@ fn dome_volume() -> (Vec<Vec4>, Vec<f32>) {
 // floor occlusion over a square twice the width of the volume. Its three
 // channels encode light lost towards the zenith, key and rim respectively.
 #[cfg(feature = "gpu")]
-fn storm_atlas(data: &[Vec4], density: &[f32]) -> Vec<[u16; 4]> {
+fn storm_atlas(data: &[Vec4], density: &[f32]) -> Vec<Vec4> {
     use crate::game::clouds::{KEY, RIM};
     let mut atlas = data.to_vec();
     let n = SIDE as f32;
@@ -190,14 +190,14 @@ fn storm_atlas(data: &[Vec4], density: &[f32]) -> Vec<[u16; 4]> {
             *texel = Vec4::new(loss(Vec3::Y), loss(KEY.normalize()), loss(RIM.normalize()), 0.);
         }
     });
-    crate::gpu::cloud::pack(&atlas)
+    atlas
 }
 
 #[cfg(feature = "gpu")]
 fn bake_dome(out: &Path) -> Result<(), Box<dyn Error>> {
     // Storm cumulus asset for the left room.
     let (data, density) = dome_volume();
-    crate::gpu::cloud::save_named(out, "storm-cumulus.cloud", &storm_atlas(&data, &density))?;
+    crate::gpu::cloud::save_cloud(out, "storm-cumulus.cloud", SIDE, &storm_atlas(&data, &density), true)?;
     Ok(())
 }
 
@@ -218,9 +218,9 @@ fn dome_volume_cpu_shots() {
     assert!(data.iter().all(|v| v.is_finite() && v.min_element() >= 0. && v.w <= 1.));
     let atlas = storm_atlas(&data, &density);
     let centre = SIDE / 2 + SIDE * SIDE * (SIDE / 2);
-    assert!(half::f16::from_bits(atlas[centre][0]).to_f32() > 0.8);
-    assert_eq!(atlas[0], [0; 4]);
-    crate::gpu::cloud::save_named(&out, "storm-cumulus.cloud", &atlas).unwrap();
+    assert!(atlas[centre].x > 0.8);
+    assert_eq!(atlas[0], Vec4::ZERO);
+    crate::gpu::cloud::save_cloud(&out, "storm-cumulus.cloud", SIDE, &atlas, true).unwrap();
     let occupied = data.iter().filter(|v| v.w > 0.).count();
     println!("dome volume: {} occupied of {} samples", occupied, data.len());
     let cloud = rayloom::sky::Cloud::new(SIDE, rayloom::sky::CloudKind::Cumulonimbus, 0x51a7e);
@@ -291,7 +291,7 @@ pub fn bake_game(out: &Path) -> Result<(), Box<dyn Error>> {
     let response = solver.bake_basis(sky_basis(&solver));
     let data = grid.rgba(&response.relight(&[Vec3::X, Vec3::Y, Vec3::Z]));
     std::fs::create_dir_all(out)?;
-    crate::gpu::cloud::save_volume(out, &crate::gpu::cloud::pack(&data))?;
+    crate::gpu::cloud::save_volume(out, SIDE, &data)?;
     bake_dome(out)?;
     Ok(())
 }

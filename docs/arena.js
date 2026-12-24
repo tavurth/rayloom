@@ -29,13 +29,17 @@
   async function init() {
     const adapter = await navigator.gpu.requestAdapter();
     if (!adapter) throw new Error('No WebGPU adapter available');
+    // The wasm changes with every build and must never come from cache; the
+    // model files revalidate by Last-Modified, so repeat visits download
+    // nothing unless an asset actually changed.
     const fresh = url => fetch(url,{cache:'no-store'});
-    const [response,cloudFile,domeFile,...models] = await Promise.all([
-      fresh('arena.wasm'),fresh('models/stanford-bunny.cloud'),fresh('models/storm-cumulus.cloud'),
-      fresh('models/stanford-bunny.sdf'),fresh('models/roman.sdf'),fresh('models/bust.sdf')
+    const cached = url => fetch(url);
+    // Only the court's own content loads up front; the storm cloud and the
+    // gallery distance fields stream when the player first enters their rooms.
+    const [response,cloudFile] = await Promise.all([
+      fresh('arena.wasm'),cached('models/stanford-bunny.cloud')
     ]);
-    if (!cloudFile.ok || !domeFile.ok) throw new Error('Missing cloud volume');
-    if (models.some(m => !m.ok)) throw new Error('Missing gallery distance field');
+    if (!cloudFile.ok) throw new Error('Missing cloud volume');
     if (!response.ok) throw new Error('Missing arena.wasm');
     const {instance} = await WebAssembly.instantiate(await response.arrayBuffer());
     const g = instance.exports;
@@ -66,36 +70,59 @@
       size:g.frame_len(),usage:GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST
     });
     const size = g.field_size();
-    if (g.field_count() !== models.length) throw new Error('Wrong number of gallery models');
-    const fields = await Promise.all(models.map(m => m.arrayBuffer()));
-    const field = bytes(g.field_ptr(),size**3 * models.length);
-    fields.forEach((data,i) => {
-      if (data.byteLength !== size**3) throw new Error('Invalid gallery volume size');
-      field.set(new Uint8Array(data),i*size**3);
-    });
+    const cs = g.cloud_side();
+    const fieldCount = g.field_count();
     const volume = device.createTexture({
-      dimension:'3d', size:[size,size,size*models.length], format:'r8unorm',
+      dimension:'3d', size:[size,size,size*fieldCount], format:'r8unorm',
       usage:GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
     });
-    device.queue.writeTexture({texture:volume},field,{bytesPerRow:size,rowsPerImage:size},[size,size,size*models.length]);
     const cloud = device.createTexture({
-      dimension:'3d', size:[size,size,size*2], format:'rgba16float',
+      dimension:'3d', size:[cs,cs,cs*2], format:'rgba16float',
       usage:GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
     });
     async function uploadCloud(file,input,decode,release,layer) {
       const packed = new Uint8Array(await file.arrayBuffer());
-      if (packed.length < size**3/8 || packed.length > size**3*8 + size**3/8) {
+      // Header, occupancy mask, then four bytes per occupied voxel.
+      if (packed.length < 28 + cs**3/8 || packed.length > 28 + cs**3/8 + cs**3*4) {
         throw new Error('Invalid cloud file size');
       }
       bytes(input(packed.length),packed.length).set(packed);
       const ptr = decode();
       if (!ptr) throw new Error('Invalid cloud volume');
-      device.queue.writeTexture({texture:cloud,origin:[0,0,layer*size]},bytes(ptr,size**3*8),
-        {bytesPerRow:size*8,rowsPerImage:size},[size,size,size]);
+      device.queue.writeTexture({texture:cloud,origin:[0,0,layer*cs]},bytes(ptr,cs**3*8),
+        {bytesPerRow:cs*8,rowsPerImage:cs},[cs,cs,cs]);
       release();
     }
     await uploadCloud(cloudFile,g.cloud_input,g.cloud_decode,g.cloud_release,0);
-    await uploadCloud(domeFile,g.dome_input,g.dome_decode,g.dome_release,1);
+    // Deferred room content. Each loader runs at most once, triggered on
+    // first entry to the rooms that show it (arena.rs room ids: mirrors 1,
+    // gallery 2, dome 3, huge hall 4). A failed stream shows a notice but
+    // leaves the rest of the arena playable.
+    let storm = null, fields = null;
+    const stream = error => notice(String(error?.message ?? error));
+    function loadStorm() {
+      return storm ??= (async () => {
+        const file = await cached('models/storm-cumulus.cloud');
+        if (!file.ok) throw new Error('Missing storm cloud');
+        await uploadCloud(file,g.dome_input,g.dome_decode,g.dome_release,1);
+      })().catch(stream);
+    }
+    function loadFields() {
+      return fields ??= (async () => {
+        const names = ['models/stanford-bunny.sdf','models/roman.sdf','models/bust.sdf'];
+        if (names.length !== fieldCount) throw new Error('Wrong number of gallery models');
+        const models = await Promise.all(names.map(cached));
+        if (models.some(m => !m.ok)) throw new Error('Missing gallery distance field');
+        const data = await Promise.all(models.map(m => m.arrayBuffer()));
+        const field = bytes(g.field_ptr(),size**3 * fieldCount);
+        data.forEach((block,i) => {
+          if (block.byteLength !== size**3) throw new Error('Invalid gallery volume size');
+          field.set(new Uint8Array(block),i*size**3);
+        });
+        device.queue.writeTexture({texture:volume},field,
+          {bytesPerRow:size,rowsPerImage:size},[size,size,size*fieldCount]);
+      })().catch(stream);
+    }
     const sampler = device.createSampler({minFilter:'linear',magFilter:'linear'});
     const edge = g.tile_size(), levels = g.tile_levels();
     const tile = device.createTexture({
@@ -129,6 +156,10 @@
       if (canvas.width !== width) canvas.width = width;
       if (canvas.height !== height) canvas.height = height;
       const uniforms = bytes(g.draw(dt,width,height),g.frame_len());
+      // Stream each room's content on first entry; the court (0) needs none.
+      const room = g.room();
+      if (room === 3 || room === 4) loadStorm();
+      if (room === 1 || room === 2 || room === 4) loadFields();
       // frame.rs stores the live limit and its maximum in game.mirrors.zw.
       const [limit,maximum] = new Float32Array(uniforms.buffer,uniforms.byteOffset + 22*4,2);
       if (depth.max !== String(maximum)) depth.max = maximum;

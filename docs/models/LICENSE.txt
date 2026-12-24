@@ -22,12 +22,14 @@ for scholarly journals and books. See the original terms above.
 Keep this notice with the data. The repository's MIT license covers the
 software and does not grant rights to this model or its images.
 
-Synthetic cumulonimbus | Rayloom contributors
+Storm cumulus | Rayloom contributors
 
 File: storm-cumulus.cloud (the left-room storm cumulus asset)
 Source: the deterministic CloudKind::Congestus preset in src/sky.rs. This is
 a procedural field of nested billows, not a derivative of the Stanford
-scan. The offline --bake-cloud command stores fixed pre-lit arena responses in
-the same sparse RGBA16F representation as the bunny volume. Row Y=0 stores
+scan. The offline --bake-cloud command solves fixed pre-lit arena responses
+and stores them in the shared CLD2 representation (64³ grid, one occupancy
+bit plus four quantized bytes per occupied voxel), block-averaged down from
+the 128³ solve with opacity combined in the extinction domain. Row Y=0 stores
 floor occlusion derived from this density. No external model
 data is used.

@@ -248,7 +248,7 @@ In three offscreen views of a separate 64,566-triangle research mesh, the previe
 
 # H. A room that changes every frame {#a-room-that-changes-every-frame}
 
-The live arena moves the lights and the balls. A fixed image response would expire each frame. Instead the shader intersects rays with spheres and room planes and follows successive mirror reflections. The court has a goal and three connections: the rear cyan mirror room, the left cumulonimbus and the right jade gallery. Walk backwards through the cyan doorway and the rear room's floor, ceiling and walls become mirrors. The old rear gallery doorway is sealed; the gallery is entered from the court's right wall.
+The live arena moves the lights and the balls. A fixed image response would expire each frame. Instead the shader intersects rays with spheres and room planes and follows successive mirror reflections. The court has a goal and three connections: the rear cyan mirror room, the left storm cumulus and the right jade gallery. Walk backwards through the cyan doorway and the rear room's floor, ceiling and walls become mirrors. The old rear gallery doorway is sealed; the gallery is entered from the court's right wall.
 
 The recorded views and timing tables in this appendix predate the side-room rearrangement.
 
@@ -256,7 +256,7 @@ The recorded views and timing tables in this appendix predate the side-room rear
 
 ## Moving volumes
 
-The court, rear mirror room and right gallery each have three moving spheres of light with a bright core and a soft halo. The left cumulonimbus uses its baked response and light arriving through its portal. As in the quartic fog example by matejlou (2025), the shader integrates a radial density proportional to $(1-r^2)^2$ inside the unit sphere. Clipping the chord at the next hit keeps a foreground ball in front of the glow. Reflection and transmission rays sample the same moving volumes.
+The court, rear mirror room and right gallery each have three moving spheres of light with a bright core and a soft halo. The left storm cumulus uses its baked response and light arriving through its portal. As in the quartic fog example by matejlou (2025), the shader integrates a radial density proportional to $(1-r^2)^2$ inside the unit sphere. Clipping the chord at the next hit keeps a foreground ball in front of the glow. Reflection and transmission rays sample the same moving volumes.
 
 The shader estimates coloured spill on nearby surfaces and checks the partition at the door. The original build omitted ball shadows from these lights. Appendix Q measures the updated shader. Clear balls in the starting layout use indices 1.33, 1.42, 1.52 and 1.76. Frosted glass blends a diffuse response with transmission. Jade approximates scattering from chord length and lighting at both ends.
 
@@ -392,13 +392,13 @@ On the M4 Max the CPU bake took 91 ms. Packing and uploading the 16 MiB texture 
 
 Changing the camera leaves the three responses intact. Changing the density, the scattering properties or the set of sky patterns calls for a new solve. A material that scatters red and blue differently would also need separate colour responses for each pattern.
 
-# P. Five rabbits and a cumulonimbus {#five-clouds-in-the-arena}
+# P. A rabbit and a storm cumulus {#five-clouds-in-the-arena}
 
-Walk through the rabbit on the court and look back. The cloud stays put, but the distance you see through it changes with every step. **S** reaches the two rabbits in the rear mirror room; **D** or **J** reaches the two in the right-hand gallery. **A** enters the left room and its large synthetic cumulonimbus. In a mirror, a single line of sight can cross the same cloud several times.
+Walk through the rabbit on the court and look back. The cloud stays put, but the distance you see through it changes with every step. **A** enters the left room and its storm cumulus. In a mirror, a single line of sight can cross the same cloud several times. The rear mirror room and the right gallery no longer carry clouds of their own.
 
-[[cloud-court cloud-gallery | Recorded court and gallery views, predating the side-room rearrangement. The five bunny clouds share texture layer 0; the left cumulonimbus uses a second synthetic layer. Stanford Bunny courtesy of the Stanford University Computer Graphics Laboratory.]]
+[[cloud-court storm-room | The two clouds of the current arena. The court rabbit shares texture layer 0; the left room's storm cumulus uses layer 1, solved against sky, key and rim patterns with a baked floor shadow. Stanford Bunny courtesy of the Stanford University Computer Graphics Laboratory.]]
 
-The bunny arena volume uses 28% of the experiment’s extinction so that a player inside the cloud can still see the ball. We recomputed its scattering with the same grid, 26 directions and eight orders. The cumulonimbus uses the deterministic synthetic `Cumulonimbus` density preset and fixed pre-lit arena responses. Players and balls pass straight through both. For moving lights we approximate the glow by splitting it at the mean depth of absorption. The lights do not change the baked scattering.
+The bunny arena volume uses 28% of the experiment’s extinction so that a player inside the cloud can still see the ball. We recomputed its scattering with the same grid, 26 directions and eight orders. The storm cumulus starts from the deterministic synthetic `Congestus` preset in `src/sky.rs` — a flat ragged base with rounded billow lobes and turrets — eroded by noise so the thin transition thins more than the dense core, then solved with the same 26 directions and eight orders against three fixed patterns: sky, a key sun and a rim sun. Its atlas reserves row $y = 0$ of each $z$ slice for floor occlusion, so the storm casts a baked shadow on the floor beneath it. Players and balls pass straight through both clouds. For moving lights we approximate the glow by splitting it at the mean depth of absorption. The lights do not change the baked scattering.
 
 ## How much of the box is empty?
 

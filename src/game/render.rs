@@ -36,7 +36,7 @@ impl Court {
 
     #[cfg(test)]
     pub(crate) fn with_volume(device: &Device, queue: &Queue, format: TextureFormat, packed: &[u8]) -> Self {
-        let empty = vec![0; gallery::BYTES / 8];
+        let empty = super::clouds::empty_file();
         Self::build(device, queue, format, packed, &empty, &shader())
     }
 
@@ -95,11 +95,12 @@ impl Court {
             mag_filter: FilterMode::Linear,
             ..Default::default()
         });
+        let cloud_edge = super::clouds::CLOUD_SIDE as u32;
         let cloud = device.create_texture_with_data(
             queue,
             &TextureDescriptor {
                 label: Some("Cloud sky response atlas"),
-                size: Extent3d { width: edge, height: edge, depth_or_array_layers: 2 * edge },
+                size: Extent3d { width: cloud_edge, height: cloud_edge, depth_or_array_layers: 2 * cloud_edge },
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: TextureDimension::D3,

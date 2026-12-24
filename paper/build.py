@@ -17,7 +17,7 @@ ALT = {
     "generated-2": "A thin upright slab in the central display",
     "cloud-gpu-strip": "A rabbit formed of white cloud, then seen from the side and lit by a warm evening sky",
     "cloud-court": "A white rabbit floats to the right of the goal among the balls",
-    "cloud-gallery": "Recorded view of two translucent cloud rabbits in front of a cobalt statue and its reflections",
+    "storm-room": "The left room's storm cumulus seen from the back of the room, billows lit from above",
     "roman-orbit-streams": "Three views of Marcus Aurelius showing the effects of camera rotation and a change in lighting",
     "lights": "Jade and clear balls lit by orange and violet moving lights",
     "mirrors": "Six reflections in the mirror room",
@@ -152,7 +152,7 @@ def figure(names, caption, number, web):
     width = "0.47" if len(paths) == 2 else ("0.50" if names == "glass-indices" else "1")
     if len(images) == 3:
         width = "0.316"
-    elif names in {"lights mirrors", "cloud-court cloud-gallery"}:
+    elif names in {"lights mirrors", "cloud-court storm-room"}:
         width = "0.42"
     elif names == "game slider":
         width = "0.39"
